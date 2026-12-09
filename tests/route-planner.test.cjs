@@ -1,0 +1,405 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {randomUUID} = require('node:crypto');
+const {test} = require('node:test');
+const root = process.env.SH_TEST_ROOT || path.join(__dirname, '..');
+const copy = value => JSON.parse(JSON.stringify(value));
+const pause = () => new Promise(resolve => setImmediate(resolve));
+const cur = {x1: 5, y1: 5, x2: 6, y2: 6};
+const popup = {url: 'moz-extension://sh/options.html'};
+const page = {url: 'https://gpx.studio/'};
+
+function storage(local = {}, sync = {}) {
+  const handlers = [];
+  function area(values, name) {
+    return {
+      async get(keys) {
+        const requested = typeof keys === 'string' ? [keys] : keys ?? Object.keys(values);
+        return copy(Object.fromEntries(requested.filter(key => key in values).map(key => [key, values[key]])));
+      },
+      async set(items) {
+        const changes = {};
+        for (const [key, newValue] of Object.entries(items)) {
+          changes[key] = {oldValue: values[key], newValue};
+          values[key] = copy(newValue);
+        }
+        queueMicrotask(() => handlers.forEach(handle => handle(changes, name)));
+      },
+      async remove(keys) {
+        const changes = {};
+        for (const key of [keys].flat()) {
+          if (!(key in values)) continue;
+          changes[key] = {oldValue: values[key]};
+          delete values[key];
+        }
+        queueMicrotask(() => handlers.forEach(handle => handle(changes, name)));
+      },
+    };
+  }
+  return {local: area(local, 'local'), sync: area(sync, 'sync'), onChanged: {addListener: listener => handlers.push(listener)}, handlers};
+}
+
+function context(file, globals) {
+  const env = vm.createContext({console, URL, AbortSignal, crypto: {randomUUID}, setTimeout, clearTimeout, ...globals});
+  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), env, {filename: file});
+  return env;
+}
+
+function background(store, produce) {
+  let handle;
+  const calls = [];
+  context('background.js', {
+    browser: {storage: store, runtime: {getURL: () => popup.url, onMessage: {addListener: fn => {handle = fn;}}}},
+    statshuntersHost: 'https://test.invalid',
+    sharedProfilesReady: Promise.resolve(),
+    fetch: async url => {
+      calls.push(url.pathname);
+      return {ok: true, json: () => produce(url.pathname)};
+    },
+  });
+  return {send: (message, sender = popup) => handle(message, sender), calls};
+}
+
+function loader(store, sendMessage = async ({type}) => type === 'ownAccountReady' ? {configured: true, revision: 'original'} : null) {
+  const messages = [];
+  const script = {remove() {}};
+  const windowListeners = {};
+  const window = {
+    addEventListener(type, fn) {windowListeners[type] = fn;},
+    postMessage: message => messages.push(copy(message)),
+  };
+  context('statshuntersLoader.js', {
+    window, alert() {},
+    document: {createElement: () => script, head: {appendChild() {}}},
+    browser: {storage: store, runtime: {getURL: () => popup.url, sendMessage, onMessage: {addListener() {}}}},
+  });
+  return {messages, load: () => script.onload(), windowListeners, window};
+}
+
+function overlay(type, map, globals = {}) {
+  const handlers = new Map();
+  const window = {routeType: type, routeMap: map, setTimeout() {}, clearTimeout() {},
+    addEventListener: (name, fn) => handlers.set(name, fn), postMessage() {}};
+  const env = context('statshuntersRouteOverlay.js', {
+    document: {}, window, location: {pathname: '/'},
+    MutationObserver: class {observe() {}},
+    ...globals,
+  });
+  return {env, emit: (name, event) => handlers.get(name)(event)};
+}
+
+const feature = (type, coordinates) => ({geometry: {type, coordinates}});
+const noop = () => {};
+
+test('disabled friends are withheld on load, edits and toggle; enabling publishes selected friends', async () => {
+  const profiles = [{id: 'selected', enabled: true, tiles: [[11, 12]], color: '#000000'}, {id: 'hidden', enabled: false, tiles: [[13, 14]]}];
+  const store = storage({sharedViewEnabled: false, sharedProfiles: profiles});
+  const tab = loader(store);
+  const deliveries = () => tab.messages.filter(message => message.key === 'sharedProfiles').map(message => message.value);
+  await tab.load();
+  assert.deepEqual(deliveries(), [[]]);
+  await store.local.set({sharedProfiles: profiles});
+  await pause();
+  assert.deepEqual(deliveries().at(-1), []);
+  await store.local.set({sharedViewEnabled: true});
+  await pause();
+  assert.deepEqual(deliveries().at(-1), [{id: 'selected', color: '#000000', tiles: [[11, 12]]}]);
+  await store.local.set({sharedViewEnabled: false});
+  await pause();
+  assert.deepEqual(deliveries().at(-1), []);
+});
+
+test('Firefox no-op filter events accompanying opacity do not reload tiles', async () => {
+  const store = storage();
+  const tab = loader(store);
+  await tab.load();
+  tab.messages.length = 0;
+  await store.handlers[0]({opacity: {oldValue: '5', newValue: '6'}, types_Ride: {oldValue: true, newValue: true}, dateFrom: {oldValue: false, newValue: false}}, 'sync');
+  assert.deepEqual(tab.messages.map(({key}) => key), ['opacity']);
+  await store.sync.set({types_Ride: true, dateFrom: '2025-01-01'});
+  await pause();
+  assert.deepEqual(tab.messages.at(-1), {from: 'statshunters', key: 'filters', value: {types: ['Ride'], dateFrom: '2025-01-01', dateTo: false}});
+});
+
+test('Mapy account removal clears activities that the extension added', () => {
+  class GeometryLayer {
+    constructor(id) {
+      this.id = id;
+    }
+    enable() {}
+    removeAll() {}
+  }
+  const route = new GeometryLayer('route');
+  const layers = new Map([[route.id, route]]);
+  const map = {
+    addLayer: layer => layers.set(layer.id, layer),
+    getLayer: id => layers.get(id),
+    removeLayer: layer => layers.delete(layer.id),
+  };
+  const {env} = overlay('mapy', map, {SMap: {Layer: {Geometry: GeometryLayer}}});
+  vm.runInContext("statshuntersTilesLoaded = true; statshuntersTypes.activities.show = true; draw('activities', [])", env);
+  assert.equal(layers.size, 2);
+  env.applyOwnAccount({configured: false, version: 2});
+  assert.deepEqual([...layers.values()], [route]);
+});
+
+test('GPX Studio traverses five tiles in a sparse segment; separate tracks and antimeridian work', () => {
+  const file = {_data: {geojson: {features: []}}};
+  const {env} = overlay('gpxstudio', {
+    getStyle: () => ({layers: [{id: 'gpx-0', source: 'source'}, {id: 'gpx-0-waypoints', source: 'unused'}]}),
+    getSource: name => name === 'source' ? file : assert.fail('waypoint layer should be skipped'),
+  });
+  const point = (x, y) => [env.tile2long(x, 14), env.tile2lat(y, 14)];
+  const tiles = () => [...env.getNewTilesGpxStudio()];
+  const start = point(8192.25, 8192.25), end = point(8196.25, 8192.25);
+  file._data.geojson.features = [feature('LineString', [start, end])];
+  assert.deepEqual(tiles(), ['8192-8192', '8193-8192', '8194-8192', '8195-8192', '8196-8192']);
+  file._data = {features: [feature('MultiLineString', [[end, start], [point(16383.5, 8000.5), point(.5, 8000.5)]])]};
+  assert.deepEqual(tiles(), ['8196-8192', '8195-8192', '8194-8192', '8193-8192', '8192-8192', '16383-8000', '0-8000']);
+});
+
+test('Strava route events supply the popup and route removal clears the result', () => {
+  const map = {getStyle: () => ({layers: []}), on: noop};
+  const {env, emit} = overlay('strava', map);
+  vm.runInContext('addRouteEventListeners(); drawType = () => {}; bringPathLayerToFront = () => {};', env);
+  emit('strava:route:change', {detail: {features: [feature('LineString', [[1, 1], [1.02, 1]])]}});
+  assert.equal(env.summarizeRoute()?.total, 2);
+  emit('strava:route:change', {detail: {features: []}});
+  assert.equal(env.summarizeRoute(), null);
+  const legacy = overlay('strava', {
+    getStyle: () => ({layers: [{id: 'route-test-polyline', source: 'legacy'}]}),
+    getSource: () => ({_data: {features: [feature('LineString', [[1, 1], [1.02, 1]])]}}),
+  });
+  assert.equal(legacy.env.summarizeRoute()?.total, 2);
+});
+
+test('popup can use global visibility without a personal account', () => {
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {style: {}, hidden: false});
+    return elements.get(id);
+  };
+  const env = context('options.js', {
+    window: {}, document: {getElementById: element}, browser: {storage: storage()}, chrome: {storage: storage()},
+  });
+  env.updateTypes(false);
+  assert.notEqual(element('display').style.display, 'none');
+  assert.equal(element('personal-display').hidden, true);
+});
+
+test('square moves persist for the current account and reach an open map', async () => {
+  const store = storage({ownAccount: {code: 'a', revision: 'original'}, ownTileCache: {revision: 'original', data: {data: {square: cur}}}},
+    {squareCorners: {cur: {x1: 50, x2: 60, y1: 70, y2: 80}}});
+  const bg = background(store, () => ({tiles: [], square: cur}));
+  const tab = loader(store, message => bg.send(message, page));
+  await tab.load();
+  assert.deepEqual((await store.local.get('ownSquareCorners')).ownSquareCorners, {revision: 'original', cur});
+  assert.deepEqual(await store.sync.get('squareCorners'), {});
+  const handlers = {};
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {addEventListener: (type, fn) => {handlers[id] = fn;}});
+    return elements.get(id);
+  };
+  const env = context('options.js', {
+    window: {}, document: {getElementById: element}, chrome: {storage: store},
+    browser: {storage: store, runtime: {sendMessage: bg.send}},
+  });
+  env.updateSquareCorners((await store.local.get('ownSquareCorners')).ownSquareCorners);
+  env.addClickHandlerResizer();
+  await Promise.all([handlers.squareRight(), handlers.squareRight(), handlers.plusSE()]);
+  await pause();
+  const expected = {x1: 7, y1: 5, x2: 9, y2: 7};
+  assert.deepEqual((await store.local.get('ownSquareCorners')).ownSquareCorners.new, expected);
+  assert.deepEqual(tab.messages.filter(message => message.key === 'squareCorners').at(-1).value, expected);
+  assert.equal(element('newSquare').textContent, '3 x 3');
+  await bg.send({from: 'statshunters', endpoint: 'tiles'}, page);
+  assert.deepEqual((await store.local.get('ownSquareCorners')).ownSquareCorners.new, expected);
+  await handlers.squareReset();
+  assert.deepEqual((await store.local.get('ownSquareCorners')).ownSquareCorners.new, cur);
+  await bg.send({ownAccount: 'save', code: 'b'});
+  await bg.send({ownAccount: 'resize-square', revision: 'original', direction: 'squareLeft'});
+  await pause();
+  assert.deepEqual(await store.local.get('ownSquareCorners'), {});
+  assert.equal(tab.messages.filter(message => message.key === 'squareCorners').at(-1).value, undefined);
+});
+
+test('profile stats persist, refresh on meta changes or reload, and are cleared on account change', async () => {
+  const store = storage({ownAccount: {code: 'a', revision: 'original'}});
+  let lastChange = 1;
+  const produce = endpoint => endpoint.endsWith('/meta') ? {last_change: lastChange, last_cache_bust: 1} : {tiles: [1, 2], square: cur};
+  let bg = background(store, produce);
+  const request = (force = false) => bg.send({ownAccount: 'tile-stats', force});
+  const tileRequests = () => bg.calls.filter(call => call.endsWith('/tiles')).length;
+  const expected = {count: 2, maxSquare: 2};
+  assert.deepEqual(copy(await request()), expected);
+  assert.deepEqual(copy(await request()), expected);
+  assert.equal(tileRequests(), 1);
+  bg = background(store, produce);
+  assert.deepEqual(copy(await request()), expected);
+  assert.equal(tileRequests(), 0);
+  lastChange++;
+  await Promise.all([request(), request()]);
+  assert.equal(tileRequests(), 1);
+  await request(true);
+  assert.equal(tileRequests(), 2);
+  await bg.send({ownAccount: 'remove'});
+  assert.equal(await request(), null);
+  assert.deepEqual(await store.local.get('ownTileStatsCache'), {});
+});
+
+test('account changes discard a stats response already in flight', async () => {
+  const store = storage({ownAccount: {code: 'a', revision: 'original'}});
+  let release;
+  let entered;
+  const fetchingTiles = new Promise(resolve => {entered = resolve;});
+  const bg = background(store, endpoint => {
+    if (endpoint.endsWith('/meta')) return {last_change: 1, last_cache_bust: 1};
+    entered();
+    return new Promise(resolve => {release = resolve;});
+  });
+  const result = bg.send({ownAccount: 'tile-stats'});
+  await fetchingTiles;
+  await bg.send({ownAccount: 'save', code: 'b'});
+  release({tiles: [1], square: cur});
+  assert.equal(await result, null);
+  assert.deepEqual(await store.local.get('ownTileStatsCache'), {});
+});
+
+test('a failed stats cache write does not block account reads or later refreshes', async () => {
+  const store = storage({ownAccount: {code: 'a', revision: 'original'}});
+  const bg = background(store, endpoint => endpoint.endsWith('/meta')
+    ? {last_change: 1, last_cache_bust: 1} : {tiles: [1], square: cur});
+  const set = store.local.set;
+  store.local.set = async items => {
+    if (items.ownTileStatsCache) {
+      store.local.set = set;
+      throw new Error('test storage failure');
+    }
+    return set(items);
+  };
+  await assert.rejects(bg.send({ownAccount: 'tile-stats'}), /test storage failure/);
+  assert.equal((await bg.send({ownAccount: 'status'})).revision, 'original');
+  assert.deepEqual(copy(await bg.send({ownAccount: 'tile-stats'})), {count: 1, maxSquare: 2});
+});
+
+function mapboxFixture() {
+  const sources = new Map();
+  const layers = new Map();
+  const layerAdds = [];
+  const map = {
+    style: {},
+    on: noop,
+    getZoom: () => 10,
+    getStyle: () => ({layers: [...layers.values()]}),
+    getLayer: id => layers.has(id) ? {...layers.get(id)} : undefined,
+    addLayer: (layer, before) => {
+      layers.set(layer.id, layer);
+      layerAdds.push([layer.id, before]);
+    },
+    removeLayer: id => layers.delete(id),
+    getSource: id => sources.get(id),
+    addSource: (id, source) => sources.set(id, {...source, setData(data) {this.data = data;}}),
+    removeSource: id => sources.delete(id),
+    setPaintProperty: noop,
+  };
+  return {map, sources, layers, layerAdds};
+}
+
+test('map cleanup preserves layers and sources owned by the planner', () => {
+  const {map, sources, layers} = mapboxFixture();
+  const plannerData = {type: 'FeatureCollection', features: [feature('LineString', [[0, 0], [1, 1]])]};
+  map.addSource('activities', {type: 'geojson', data: plannerData});
+  map.addLayer({id: 'activities', type: 'line', source: 'activities'});
+  const {env} = overlay('gpxstudio', map);
+  env.applyOwnAccount({configured: false, version: 1});
+  assert.ok(layers.has('activities'));
+  assert.equal(sources.get('activities').data, plannerData);
+  vm.runInContext("statshuntersTilesLoaded = true; statshuntersTypes.activities.show = true; draw('activities', [])", env);
+  assert.equal(sources.get('activities').data, plannerData);
+  env.applyOwnAccount({configured: false, version: 2});
+  assert.deepEqual([...layers.keys()], ['activities']);
+  assert.deepEqual([...sources.keys()], ['activities']);
+});
+
+test('disconnect clears grid and shared personal sources but retains friends', () => {
+  const {map, sources, layers} = mapboxFixture();
+  const {env, emit} = overlay('gpxstudio', map);
+  vm.runInContext(`
+    statshuntersMapLoaded = ownAccountConfigured = statshuntersTilesLoaded = statshuntersShowGrid = true;
+    statshuntersTypes.tile.show = true;
+    statshuntersTypes.tile.data = [[5, 5]];
+    getGridLines = () => [];
+    setSharedProfiles([{id: 'friend', tiles: [[6, 6]], color: '#000000'}]);
+    drawGrid();
+  `, env);
+  assert.equal(layers.size, 3);
+  assert.equal(sources.size, 3);
+  env.applyOwnAccount({configured: false, version: 2});
+  assert.equal(layers.size, 1);
+  assert.equal(sources.size, 1);
+  assert.match([...layers.keys()][0], /friend$/);
+  emit('message', {data: {from: 'statshunters', key: 'disable', value: true}});
+  env.drawAllWait();
+  assert.equal(layers.size, 0);
+  assert.equal(sources.size, 0);
+});
+
+test('Mapbox still places the extension grid below its tiles and clears a hidden personal source', () => {
+  const {map, sources, layers, layerAdds} = mapboxFixture();
+  const {env} = overlay('gpxstudio', map);
+  vm.runInContext(`
+    statshuntersTilesLoaded = statshuntersShowGrid = statshuntersTypes.tile.show = true;
+    sharedViewEnabled = false;
+    getGridLines = () => [];
+    draw('tile', []);
+    drawGrid();
+    removeLayerFromMap('tile');
+  `, env);
+  assert.deepEqual(layerAdds[1], ['sh-together-grid', 'sh-together-tile']);
+  assert.equal(layers.has('sh-together-tile'), false);
+  assert.equal(sources.has('sh-together-tile'), true);
+  env.applyOwnAccount({configured: false, version: 2});
+  assert.equal(sources.size, 0);
+});
+
+test('Ride with GPS preserves extension overlays across style updates and keeps the new planner layers', () => {
+  const {map, layers, sources} = mapboxFixture();
+  map.setStyle = (style, {transformStyle}) =>
+    transformStyle({layers: [...layers.values()], sources: Object.fromEntries(sources)}, style);
+  const oldPlannerLayer = {id: 'activities', source: 'activities'};
+  const newPlannerLayer = {...oldPlannerLayer, paint: {'line-color': 'red'}};
+  map.addLayer(oldPlannerLayer);
+  map.addSource('activities', {type: 'geojson', data: null});
+  const {env} = overlay('ridewithgps', map);
+  vm.runInContext("addRouteEventListeners(); statshuntersTilesLoaded = true; statshuntersTypes.activities.show = true; draw('activities', []);", env);
+  const next = map.setStyle({layers: [newPlannerLayer], sources: {activities: {type: 'geojson', data: {}}}}, {});
+  assert.deepEqual([...next.layers.map(layer => layer.id)], ['activities', 'sh-together-activities']);
+  assert.equal(next.layers[0], newPlannerLayer);
+  assert.deepEqual(next.sources.activities.data, {});
+});
+
+test('Strava discards the previous route after the planner replaces the map', () => {
+  const map = {getStyle: () => ({layers: []}), on: noop};
+  const {env, emit} = overlay('strava', map);
+  env.addRouteEventListeners();
+  emit('strava:route:change', {detail: {features: [feature('LineString', [[1, 1], [1.1, 1]])]}});
+  assert.ok(env.summarizeRoute());
+  env.window.routeMap = {...map};
+  assert.equal(env.summarizeRoute(), null);
+});
+
+test('both Strava adapters count the five tiles crossed by a sparse segment', () => {
+  const {map} = mapboxFixture();
+  const {env, emit} = overlay('strava', map);
+  const position = (x, y) => [env.tile2long(x, 14), env.tile2lat(y, 14)];
+  const features = [feature('LineString', [position(8192.25, 8192.25), position(8196.25, 8192.25)])];
+  map.addSource('route-0-source', {_data: {features}});
+  map.addLayer({id: 'route-0-polyline', source: 'route-0-source'});
+  env.addRouteEventListeners();
+  assert.equal(env.summarizeRoute()?.total, 5);
+  emit('strava:route:change', {detail: {features}});
+  assert.equal(env.summarizeRoute()?.total, 5);
+});

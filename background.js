@@ -9,7 +9,9 @@ const squareMoves = {
   squareUp: [0, -1, 0, -1], squareDown: [0, 1, 0, 1],
   squareLeft: [-1, 0, -1, 0], squareRight: [1, 0, 1, 0],
 };
-let ownAccountUpdate = migrateOwnAccount();
+let ownAccountUpdate = migrateOwnAccount().catch(() => {
+  console.warn('Could not migrate StatsHunters account settings.');
+});
 let ownStatsRequest;
 
 browser.runtime.onMessage.addListener((message, sender) => {
@@ -58,8 +60,8 @@ browser.storage.onChanged.addListener(async (changes, area) => {
 });
 
 function updateOwnAccount(update) {
-  const result = ownAccountUpdate.catch(() => {}).then(update);
-  ownAccountUpdate = result;
+  const result = ownAccountUpdate.then(update);
+  ownAccountUpdate = result.catch(() => {});
   return result;
 }
 
