@@ -85,21 +85,21 @@ function summarizeSharedProfiles(profiles, mode) {
 
 async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
   await sharedProfilesReady;
+  if (action === 'mode') {
+    if (!mapModes.has(mode)) return {error: 'Select a map mode.'};
+    await browser.storage.local.set({sharedMapMode: mode});
+    return {mode};
+  }
   if (action === 'status') {
     const {sharedProfiles = [], sharedMapMode} = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode']);
     return summarizeSharedProfiles(sharedProfiles, sharedMapMode);
   }
-  if (!['add', 'remove', 'refresh', 'toggle', 'color', 'mode'].includes(action)) return {error: 'Unknown action.'};
+  if (!['add', 'remove', 'refresh', 'toggle', 'color'].includes(action)) return {error: 'Unknown action.'};
   if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};
 
   updatingSharedProfile = true;
   try {
-    const {sharedProfiles = [], sharedMapMode} = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode']);
-    if (action === 'mode') {
-      if (!mapModes.has(mode)) return {error: 'Select a map mode.'};
-      await browser.storage.local.set({sharedMapMode: mode});
-      return summarizeSharedProfiles(sharedProfiles, mode);
-    }
+    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
     const index = sharedProfiles.findIndex(profile => profile.id === id);
     if (action === 'add') {
       const code = parseShareCode(link);
@@ -129,7 +129,7 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
       }
     }
     await browser.storage.local.set({sharedProfiles});
-    return summarizeSharedProfiles(sharedProfiles, sharedMapMode);
+    return summarizeSharedProfiles(sharedProfiles);
   } catch (error) {
     return {error: error.message};
   } finally {

@@ -16,6 +16,12 @@ const modeHints = {
 let currentMode = 'individual';
 let profiles = [];
 
+function renderMapMode() {
+  for (const option of mapMode.elements) option.checked = option.value === currentMode;
+  document.getElementById('map-mode-hint').textContent = modeHints[currentMode] +
+    (currentMode.startsWith('missing-') ? ' Zoom in to compare the visible map.' : '');
+}
+
 function showSharedStatus(message, isError = false) {
   sharedStatus.hidden = !message;
   sharedStatus.textContent = message;
@@ -92,7 +98,7 @@ async function loadRouteSummary() {
 }
 
 async function runSharedAction(action, details = {}) {
-  const controls = [...friendsContent.querySelectorAll('input, select')];
+  const controls = [...friendsContent.querySelectorAll('input:not([name="map-mode"])')];
   const focused = document.activeElement?.id;
   controls.forEach(control => { control.disabled = true; });
   if (action === 'add' || action === 'refresh') showSharedStatus('Loading shared tiles…');
@@ -100,7 +106,6 @@ async function runSharedAction(action, details = {}) {
     const result = await browser.runtime.sendMessage({sharedProfile: action, ...details});
     if (result.error) {
       renderSharedProfiles();
-      mapMode.value = currentMode;
       showSharedStatus(result.error, true);
       return;
     }
@@ -109,16 +114,17 @@ async function runSharedAction(action, details = {}) {
       addFriend.open = false;
     }
     profiles = result.profiles;
-    currentMode = result.mode;
-    mapMode.value = currentMode;
-    document.getElementById('map-mode-hint').textContent = modeHints[currentMode] +
-      (currentMode.startsWith('missing-') ? ' Zoom in to compare the visible map.' : '');
+    if (action === 'status') {
+      currentMode = result.mode;
+      renderMapMode();
+    }
     renderSharedProfiles();
     showSharedStatus('');
   } catch {
     showSharedStatus('Could not access the shared profiles. Try again.', true);
   } finally {
     controls.forEach(control => { control.disabled = false; });
+    if (action === 'status') mapMode.disabled = false;
     if (focused && action !== 'status') {
       const target = action === 'add' && !addFriend.open ? addFriendToggle : document.getElementById(focused);
       (target || addFriendToggle).focus();
@@ -131,5 +137,22 @@ sharedForm.addEventListener('submit', event => {
   event.preventDefault();
   runSharedAction('add', {name: sharedName.value, link: sharedLink.value.trim()});
 });
-mapMode.addEventListener('change', () => runSharedAction('mode', {mode: mapMode.value}));
+mapMode.addEventListener('change', async event => {
+  const option = event.target;
+  mapMode.disabled = true;
+  try {
+    const result = await browser.runtime.sendMessage({sharedProfile: 'mode', mode: option.value});
+    if (result.error) {
+      showSharedStatus(result.error, true);
+    } else {
+      currentMode = result.mode;
+    }
+  } catch {
+    showSharedStatus('Could not update the map mode. Try again.', true);
+  } finally {
+    renderMapMode();
+    mapMode.disabled = false;
+    mapMode.querySelector(':checked')?.focus();
+  }
+});
 runSharedAction('status');

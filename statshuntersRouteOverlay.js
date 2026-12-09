@@ -1601,7 +1601,7 @@ var removeLayerFromMapbox = function (type) {
 * Remove layer from Leaflet map
 */
 var removeLayerFromLeaflet = function (type) {
-  if (type in statshuntersLayers) {
+  if (statshuntersLayers[type]) {
     window.routeMap.removeLayer(statshuntersLayers[type]);
   }
 }
@@ -1777,8 +1777,7 @@ var getBelow = function (type) {
 * Draw a certain type to the map
 */
 var drawType = function (type) {
-  // hidden on Trailmap: skip building the features
-  if (statshuntersHiddenByPage) {
+  if (statshuntersHiddenByPage || (sharedMapMode !== 'individual' && personalTileLayers.has(type))) {
     removeLayerFromMap(type);
     return;
   }
@@ -1914,6 +1913,20 @@ const comparisonLayer = 'sharedTile-comparison';
 const comparisonColors = {'missing-all': '#945400', 'missing-any': '#A92C72', 'visited-all': '#02724D'};
 const tileKey = ([x, y]) => `${x}-${y}`;
 
+function applySharedMapMode(mode) {
+  if (mode !== 'individual' && !Object.hasOwn(comparisonColors, mode)) return;
+  sharedMapMode = mode;
+  if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (mode === 'individual') {
+    hideSharedLayer(comparisonLayer);
+    drawAllWait();
+    return;
+  }
+  for (const layer of personalTileLayers) removeLayerFromMap(layer);
+  drawSharedTiles();
+  bringPathLayerToFront();
+}
+
 function selectedOwnTiles() {
   return ownAccountConfigured && statshuntersTypes.tile.show ? statshuntersTypes.tile.data : null;
 }
@@ -1997,7 +2010,6 @@ function sharedTileInset([x, y], index, count) {
 }
 
 function hideSharedLayer(layer) {
-  if (statshuntersLayers[layer] === undefined) return;
   removeLayerFromMap(layer);
   delete statshuntersLayers[layer];
 }
@@ -3930,8 +3942,7 @@ window.addEventListener('message', function (ev) {
 
   switch (ev.data.key) {
     case 'sharedMapMode':
-      sharedMapMode = ev.data.value;
-      if (window.routeMap) drawAllWait();
+      applySharedMapMode(ev.data.value);
       break;
     case 'sharedProfiles':
       setSharedProfiles(ev.data.value);

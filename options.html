@@ -93,9 +93,16 @@
 
       #map-mode {
         box-sizing: border-box;
-        display: block;
-        width: 100%;
-        margin-top: 4px;
+        border: 0;
+        margin: 0;
+        padding: 0;
+      }
+
+      #map-mode label {
+        display: flex;
+        align-items: baseline;
+        gap: 5px;
+        padding: 2px 0;
       }
 
       #map-mode-hint {
@@ -534,13 +541,13 @@
                 <input type="submit" id="shared-save" value="Add" />
               </form>
             </details>
-            <label for="map-mode">Map mode</label>
-            <select id="map-mode" aria-describedby="map-mode-hint">
-              <option value="individual">Individual colors</option>
-              <option value="missing-all">Missing for everyone</option>
-              <option value="missing-any">Missing for at least one person</option>
-              <option value="visited-all">Visited by everyone</option>
-            </select>
+            <fieldset id="map-mode" aria-describedby="map-mode-hint" disabled>
+              <legend>Map mode</legend>
+              <label><input type="radio" name="map-mode" value="individual" checked /> Individual colors</label>
+              <label><input type="radio" name="map-mode" value="missing-all" /> Missing for everyone</label>
+              <label><input type="radio" name="map-mode" value="missing-any" /> Missing for at least one person</label>
+              <label><input type="radio" name="map-mode" value="visited-all" /> Visited by everyone</label>
+            </fieldset>
             <p id="map-mode-hint"></p>
           </div>
         </details>
