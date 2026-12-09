@@ -25,10 +25,11 @@ Add-on**, and select `manifest.json`. Open a supported planner such as
 Firefox profile. Keep the official extension disabled in the test profile so
 that only one overlay runs on the page.
 
-Use a temporary profile for smoke tests. The baseline uses the original
-StatsHunters API integration, which passes the API code to the page script.
-Use synthetic data rather than a real account code until credential handling
-moves into the extension background.
+Enter your own StatsHunters API code under **API Settings** to show your tiles.
+The extension keeps the code in local storage and sends it only to StatsHunters
+from its background script. If you upgrade from an earlier version, the
+extension moves the saved code out of Firefox Sync and clears the old caches.
+Use **Remove code** to disconnect your own account on this device.
 
 For linting and packaging, run:
 

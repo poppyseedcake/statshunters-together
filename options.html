@@ -420,14 +420,17 @@
             <div class="info">
               To be able to load your personal tiles from StatsHunters it needs to authenticate you.<br /><br />Get your personal API-code from the <a href="https://www.statshunters.com/settings" target="_blank">settings page</a> and copy/paste the code below and click 'save'. <br /><br />
             </div>
-            API-Code:
+            <label for="hash">API code</label>
             <input
               class="hash"
               id="hash"
-              type="text"
-              placeholder="85569034ac45"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
             /><br /><br />
-            <input type="button" value="save" id="save" />
+            <input type="button" value="Save code" id="save" />
+            <input type="button" value="Remove code" id="remove-api-code" hidden />
+            <div id="api-code-status" role="status"></div>
           </div>
         </div>
         <div class="block">
@@ -449,7 +452,6 @@
       </div>
     </div>
   </body>
-  <script src="config.js"></script>
   <script src="options.js"></script>
   <script src="sharedProfileOptions.js"></script>
 </html>

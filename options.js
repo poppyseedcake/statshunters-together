@@ -3,7 +3,7 @@ window.onload = function () {
 };
 
 var types = ['tile', 'square', 'squarePlanner', 'maxCluster', 'cluster', 'grid', 'showTilesAsOutline', 'routeTile', 'newTile', 'disable', 'activities', 'badges'];
-var values = ['hash', 'opacity'];
+var values = ['opacity'];
 var filters = ['dateFrom', 'dateTo'];
 var resizeTypes = ['plusNW', 'minNW', 'squareUp', 'plusNE', 'minNE', 'squareLeft', 'squareReset', 'squareRight', 'plusSW', 'minSW', 'squareDown', 'plusSE', 'minSE'];
 
@@ -21,7 +21,6 @@ var defaults = {
   routeTile: false,
   grid: false,
   newTile: false,
-  hash: '',
   opacity: 10,
   dateFrom: false,
   dateTo: false,
@@ -149,7 +148,7 @@ var resizeSquare = function (value) {
       }
   }
   newValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-  document.getElementById('newSquare').innerHTML = newValue;
+  document.getElementById('newSquare').textContent = newValue;
   data['new'] = { "x1": x1, "x2": x2, "y1": y1, "y2": y2 };
   return data;
 }
@@ -157,8 +156,10 @@ var resizeSquare = function (value) {
 /**
  * Show blocks and load types
  */
-var updateTypes = function () {
-  if (document.getElementById('hash').value !== '') {
+var updateTypes = function (configured) {
+  document.getElementById('remove-api-code').hidden = !configured;
+  document.getElementById('api-code-status').textContent = configured ? 'API code saved on this device.' : '';
+  if (configured) {
     document.getElementById('display').style.display = 'block';
     document.getElementById('types').style.display = 'block';
     document.getElementById('date').style.display = 'block';
@@ -174,28 +175,9 @@ var updateTypes = function () {
   }
 }
 
-/**
-* Get data via API
-*/
-var getData = function (endpoint, hash, callback) {
-  var url = statshuntersHost + '/api/' + hash + '/' + endpoint;
-  var xmlhttp = new XMLHttpRequest();
-  xmlhttp.onreadystatechange = callback;
-  xmlhttp.open("GET", url, true);
-  xmlhttp.send();
-}
-
-/**
- * Load types
- */
-var loadTypes = function () {
-  var hash = document.getElementById('hash').value;
-  getData('user/types', hash, function (data) {
-    if (this.readyState == 4 && this.status == 200) {
-      var data = JSON.parse(this.responseText);
-      addTypes(data.types);
-    }
-  })
+var loadTypes = async function () {
+  const result = await browser.runtime.sendMessage({ownAccount: 'types'});
+  if (result?.success && Array.isArray(result.data?.types)) addTypes(result.data.types);
 }
 
 var addTypes = function (types) {
@@ -211,7 +193,7 @@ var addTypes = function (types) {
     input.id = item;
     input.className = 'types';
     var label = document.createElement('label');
-    label.innerHTML = item;
+    label.textContent = item;
     label.htmlFor = item;
     div.appendChild(input);
     div.appendChild(label);
@@ -351,8 +333,6 @@ var init = function () {
   newTile.onchange = autoUpdate;
   var routeTile = document.getElementById('routeTile');
   routeTile.onchange = autoUpdate;
-  var hash = document.getElementById('hash');
-  hash.onchange = autoUpdate;
   var activities = document.getElementById('activities');
   activities.onchange = autoUpdate;
   var badges = document.getElementById('badges');
@@ -386,10 +366,10 @@ var init = function () {
   loadData();
 
   var button = document.getElementById('clear')
-  button.addEventListener('click', function () {
-    chrome.storage.sync.clear(function () {
-      loadData();
-    });
+  button.addEventListener('click', async function () {
+    await browser.storage.sync.clear();
+    await changeOwnAccount('remove');
+    loadData();
   });
 
   var reloadCacheButton = document.getElementById('reload-cache');
@@ -414,10 +394,8 @@ var init = function () {
   disableItems();
 
   // Add clickhandler to button and save on click
-  var button = document.getElementById('save')
-  button.addEventListener('click', function () {
-    save();
-  });
+  document.getElementById('save').addEventListener('click', () => changeOwnAccount('save'));
+  document.getElementById('remove-api-code').addEventListener('click', () => changeOwnAccount('remove'));
 }
 
 var disableItems = function () {
@@ -456,10 +434,7 @@ var save = function () {
   data['dateFrom'] = getDateValue('dateFrom');
   data['dateTo'] = getDateValue('dateTo');
 
-  chrome.storage.sync.set(data, function () {
-  })
-
-  updateTypes();
+  return browser.storage.sync.set(data);
 }
 
 var addClickHandlerResetColor = function () {
@@ -496,8 +471,37 @@ var addClickHandler = function (type) {
   });
 }
 
+async function changeOwnAccount(action) {
+  const input = document.getElementById('hash');
+  const status = document.getElementById('api-code-status');
+  const saveButton = document.getElementById('save');
+  const removeButton = document.getElementById('remove-api-code');
+  const code = input.value.trim();
+  if (action === 'save' && !code) {
+    status.textContent = 'Enter a StatsHunters API code.';
+    return;
+  }
+  saveButton.disabled = removeButton.disabled = input.disabled = true;
+  try {
+    if (action === 'save') await save();
+    const result = await browser.runtime.sendMessage({ownAccount: action, code: action === 'save' ? code : undefined});
+    if (result.error) {
+      status.textContent = result.error;
+      return;
+    }
+    input.value = '';
+    updateTypes(result.configured);
+  } catch {
+    status.textContent = 'Could not update the API code. Try again.';
+  } finally {
+    saveButton.disabled = removeButton.disabled = input.disabled = false;
+  }
+}
+
 var loadData = function () {
-  // Reload saved sharelink and set it in options field
+  browser.runtime.sendMessage({ownAccount: 'status'}).then(result => updateTypes(result.configured)).catch(() => {
+    document.getElementById('api-code-status').textContent = 'Could not load API settings.';
+  });
   chrome.storage.sync.get(values, function (result) {
     values.forEach(function (val) {
       var input = document.getElementById(val);
@@ -508,7 +512,6 @@ var loadData = function () {
       }
     });
     updateOpacityValue(result['opacity'] ? result['opacity'] : defaults['opacity'])
-    updateTypes()
   });
 
   chrome.storage.sync.get(filters, function (result) {
@@ -531,7 +534,7 @@ var loadData = function () {
 
   chrome.storage.sync.get('squareCorners', function (result) {
     if (result !== null && result !== undefined) {
-      squareCorners = result.squareCorners;
+      squareCorners = result.squareCorners || {};
       updateSquareCorners(squareCorners)
     }
   });
@@ -541,31 +544,22 @@ var loadData = function () {
 // the UI. This will happen when we change the filtering and the square
 // changes.
 chrome.storage.onChanged.addListener(function (changes, namespace) {
-  for (key in changes) {
-    if (key == 'squareCorners') {
-
-      if (!squareCorners.hasOwnProperty('cur')) {
-        return;
-      }
-
-      if (squareCorners.cur.x1 == changes[key].newValue.cur.x1 && squareCorners.cur.y1 == changes[key].newValue.cur.y1 && squareCorners.cur.x2 == changes[key].newValue.cur.x2 && squareCorners.cur.y2 == changes[key].newValue.cur.y2) {
-        return
-      }
-
-      squareCorners = changes[key].newValue
-      updateSquareCorners(changes[key].newValue)
-    }
+  if (namespace === 'sync' && changes.squareCorners) {
+    squareCorners = changes.squareCorners.newValue || {};
+    updateSquareCorners(squareCorners);
   }
 });
 
 var updateSquareCorners = function(squareCorners) {
+  document.getElementById('newSquare').textContent = '';
+  document.getElementById('currentSquare').textContent = '';
   if (squareCorners && squareCorners.hasOwnProperty('new')) {
     x1 = squareCorners.new.x1;
     y1 = squareCorners.new.y1;
     x2 = squareCorners.new.x2;
     y2 = squareCorners.new.y2;
     var newValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-    document.getElementById('newSquare').innerHTML = newValue;
+    document.getElementById('newSquare').textContent = newValue;
   }
   if (squareCorners && squareCorners.hasOwnProperty('cur')) {
     x1 = squareCorners.cur.x1;
@@ -573,6 +567,6 @@ var updateSquareCorners = function(squareCorners) {
     x2 = squareCorners.cur.x2;
     y2 = squareCorners.cur.y2;
     var currentValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-    document.getElementById('currentSquare').innerHTML = currentValue;
+    document.getElementById('currentSquare').textContent = currentValue;
   }
 }

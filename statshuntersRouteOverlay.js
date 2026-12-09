@@ -48,7 +48,7 @@ var initAfterMapLoad = function () {
 }
 
 var initColors = function () {
-  if (!statshuntersHash) {
+  if (!ownAccountConfigured) {
     return;
   }
 
@@ -3221,7 +3221,7 @@ var getNewTilesHookSite = function (prefix) {
 * Get tiles of existing routes via API
 */
 var getRouteTiles = function () {
-  if (statshuntersRouteTilesLoaded || !statshuntersHash || !statshuntersMapLoaded) {
+  if (statshuntersRouteTilesLoaded || !ownAccountConfigured || !statshuntersMapLoaded) {
     return;
   }
 
@@ -3237,7 +3237,7 @@ var getRouteTiles = function () {
  * Fetch meta (last_change, last_cache_bust) from API, then load all data
  */
 var getMeta = function (force) {
-  if (!statshuntersHash || !statshuntersMapLoaded || statshuntersMetaLoading) {
+  if (!ownAccountConfigured || !statshuntersMapLoaded || statshuntersMetaLoading) {
     return;
   }
   shDebug('Fetching meta');
@@ -3258,21 +3258,21 @@ var getMeta = function (force) {
  */
 var getCache = function (cacheKey, callback) {
   cacheCallbacks[cacheKey] = callback;
-  window.postMessage({ from: 'statshunters', type: 'getCached', cacheKey: cacheKey }, '*');
+  window.postMessage({ from: 'statshunters', type: 'getCached', accountVersion: ownAccountVersion, cacheKey: cacheKey }, '*');
 }
 
 /**
  * Write a cache entry to ext.storage.local via the content script
  */
 var setCache = function (cacheKey, data) {
-  window.postMessage({ from: 'statshunters', type: 'setCached', cacheKey: cacheKey, data: data }, '*');
+  window.postMessage({ from: 'statshunters', type: 'setCached', accountVersion: ownAccountVersion, cacheKey: cacheKey, data: data }, '*');
 }
 
 /**
- * Clear all cache entries for the current hash via the content script
+ * Clear the personal tile and activity caches via the content script
  */
 var clearCache = function () {
-  window.postMessage({ from: 'statshunters', type: 'clearCache', hash: statshuntersHash }, '*');
+  window.postMessage({ from: 'statshunters', type: 'clearCache', accountVersion: ownAccountVersion }, '*');
 }
 
 /**
@@ -3298,7 +3298,7 @@ var filtersMatch = function (a, b) {
 * Get tiles via API
 */
 var getTiles = function (force) {
-  if (statshuntersTilesLoaded || statshuntersTilesLoading || !statshuntersHash || !statshuntersMapLoaded) {
+  if (statshuntersTilesLoaded || statshuntersTilesLoading || !ownAccountConfigured || !statshuntersMapLoaded) {
     return;
   }
   if (statshuntersMetaLoading) {
@@ -3319,7 +3319,7 @@ var getTiles = function (force) {
       statshuntersTilesLoaded = true;
       statshuntersTilesLoading = false;
       if (statshuntersMeta) {
-        setCache('sth-tiles-' + statshuntersHash, {
+        setCache('tiles', {
           data: { tiles: data.tiles, cluster: data.cluster, restCluster: data.restCluster, square: data.square },
           filters: Object.assign({}, statshuntersFilters),
           last_change: statshuntersMeta.last_change,
@@ -3339,7 +3339,7 @@ var getTiles = function (force) {
     return;
   }
 
-  getCache('sth-tiles-' + statshuntersHash, function (cached) {
+  getCache('tiles', function (cached) {
     if (!force && isCacheValid(cached)) {
       shDebug('Using cached tiles');
       statshuntersTypes['tile'].data = getTilesFromData(cached.data.tiles);
@@ -3372,7 +3372,7 @@ var drawBadgesAfterTiles = function () {
  * Get badges
  */
 var getBadges = function () {
-  if (!statshuntersHash || !statshuntersMapLoaded) {
+  if (!ownAccountConfigured || !statshuntersMapLoaded) {
     return;
   }
 
@@ -3553,7 +3553,7 @@ var badgeHoverMapbox = function (e) {
  * Get Square Planner
  */
 var getSquarePlanner = function () {
-  if (!statshuntersHash || !statshuntersMapLoaded) {
+  if (!ownAccountConfigured || !statshuntersMapLoaded) {
     return;
   }
 
@@ -3586,7 +3586,7 @@ var drawSquarePlanner = function () {
  * Get activities
  */
 var getActivities = function (force) {
-  if (!statshuntersHash || !statshuntersMapLoaded || !statshuntersMeta) {
+  if (!ownAccountConfigured || !statshuntersMapLoaded || !statshuntersMeta) {
     return;
   }
 
@@ -3618,7 +3618,7 @@ var getActivities = function (force) {
     return;
   }
 
-  var cacheKey = 'sth-activities-' + statshuntersHash;
+  var cacheKey = 'activities';
   getCache(cacheKey, function (cached) {
     if (!force && isCacheValid(cached)) {
       shDebug('Using cached activities');
@@ -3711,15 +3711,35 @@ var getData = function (endpoint, callback, data = {}) {
   window.callbacks[endpoint] = callback;
   window.postMessage({
     from: 'statshunters',
-    payload: {
-      endpoint: endpoint,
-      hash: statshuntersHash,
-      host: statshuntersHost,
-      data: data
-    }
+    accountVersion: ownAccountVersion,
+    payload: {endpoint: endpoint, data: data}
   });
   return;
 }
+
+// A configuration change invalidates all results from the previous account.
+var applyOwnAccount = function ({configured, version}) {
+  ownAccountVersion = version;
+  ownAccountConfigured = configured;
+  window.callbacks = [];
+  cacheCallbacks = {};
+  statshuntersMeta = null;
+  statshuntersMetaLoading = false;
+  statshuntersTilesLoaded = false;
+  statshuntersTilesLoading = false;
+  statshuntersRouteTilesLoaded = false;
+  statshuntersActivitiesLoaded = false;
+  statshuntersActivitiesLoading = false;
+  statshuntersBadgesLoaded = false;
+
+  for (const type of ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner']) {
+    statshuntersTypes[type].data = [];
+    if (window.routeMap && statshuntersLayers[type] !== undefined) removeLayerFromMap(type);
+  }
+  statshuntersTypes.badges.achieved = [];
+  getMeta();
+  initColors();
+};
 
 // Add message event handler to handle options
 window.addEventListener('message', function (ev) {
@@ -3734,7 +3754,7 @@ window.addEventListener('message', function (ev) {
       drawSharedTiles();
       break;
     case 'data':
-      window.callbacks[ev.data.value.endpoint](ev.data.value.data)
+      window.callbacks[ev.data.value.endpoint]?.(ev.data.value.data);
       break;
     case 'cachedData':
       var cacheCb = cacheCallbacks[ev.data.value.cacheKey];
@@ -3751,6 +3771,10 @@ window.addEventListener('message', function (ev) {
         getRouteTiles();
         getActivities();
         getBadges();
+      } else if (ev.data.value.endpoint === 'tiles') {
+        statshuntersTilesLoading = false;
+      } else if (ev.data.value.endpoint === 'activities/lines') {
+        statshuntersActivitiesLoading = false;
       }
       break;
     case 'disable':
@@ -3776,13 +3800,8 @@ window.addEventListener('message', function (ev) {
         getMeta(true);
       }
       break;
-    case 'host':
-      statshuntersHost = ev.data.value;
-      break;
-    case 'hash':
-      statshuntersHash = ev.data.value;
-      getMeta();
-      initColors();
+    case 'ownAccount':
+      applyOwnAccount(ev.data.value);
       break;
     case 'tile':
     case 'square':
@@ -3914,7 +3933,8 @@ var statshuntersHiddenByPage = false;
 var statshuntersLayers = {};
 var statshuntersFilters = {};
 var statshuntersDebugger = true;
-var statshuntersHash = false;
+var ownAccountConfigured = false;
+var ownAccountVersion = 0;
 var statshuntersMeta = null;
 var statshuntersMetaLoading = false;
 var statshuntersTilesLoaded = false;
@@ -3927,7 +3947,6 @@ var statshuntersMapLoaded = false;
 var statshuntersShowGrid = false;
 var statshuntersShowTilesAsOutline = false;
 var statshuntersOpacity = 0.3;
-var statshuntersHost = false;
 var statshuntersTypes = {
   grid: {
     color: '#FC4C02',
