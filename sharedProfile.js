@@ -62,32 +62,65 @@ async function fetchSharedTiles(code) {
   throw new Error('Could not finish importing this profile.');
 }
 
-function sharedProfileSummary(profile) {
-  if (!profile) return {configured: false};
-  return {configured: true, count: profile.tiles.length, updatedAt: profile.updatedAt};
+const profileColors = ['#1558D6', '#00835A', '#8A3EB4', '#B45D00', '#00798A', '#B92C74'];
+const sharedProfilesReady = migrateSharedProfiles();
+
+async function migrateSharedProfiles() {
+  const {sharedProfile, sharedProfiles} = await browser.storage.local.get(['sharedProfile', 'sharedProfiles']);
+  if (!sharedProfile) return;
+  if (!sharedProfiles) {
+    await browser.storage.local.set({sharedProfiles: [{
+      ...sharedProfile, id: crypto.randomUUID(), name: 'Friend 1', color: profileColors[0], enabled: true,
+    }]});
+  }
+  await browser.storage.local.remove('sharedProfile');
 }
 
-async function updateSharedProfile(action, link) {
+function summarizeSharedProfiles(profiles) {
+  return {profiles: profiles.map(({id, name, color, enabled, tiles, updatedAt}) => ({
+    id, name, color, enabled, count: tiles.length, updatedAt,
+  }))};
+}
+
+async function updateSharedProfile(action, {id, name, link, enabled} = {}) {
+  await sharedProfilesReady;
   if (action === 'status') {
-    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
-    return sharedProfileSummary(sharedProfile);
+    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
+    return summarizeSharedProfiles(sharedProfiles);
   }
-  if (!['save', 'remove', 'refresh'].includes(action)) return {error: 'Unknown action.'};
+  if (!['add', 'remove', 'refresh', 'toggle'].includes(action)) return {error: 'Unknown action.'};
   if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};
 
   updatingSharedProfile = true;
   try {
-    if (action === 'remove') {
-      await browser.storage.local.remove('sharedProfile');
-      return sharedProfileSummary();
+    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
+    const index = sharedProfiles.findIndex(profile => profile.id === id);
+    if (action === 'add') {
+      const code = parseShareCode(link);
+      if (sharedProfiles.some(profile => profile.code === code)) return {error: 'This profile is already saved.'};
+      const usedColors = new Set(sharedProfiles.map(profile => profile.color));
+      const color = profileColors.find(candidate => !usedColors.has(candidate)) ?? profileColors[sharedProfiles.length % profileColors.length];
+      let number = sharedProfiles.length + 1;
+      while (sharedProfiles.some(profile => profile.name === `Friend ${number}`)) number++;
+      const tiles = await fetchSharedTiles(code);
+      sharedProfiles.push({
+        id: crypto.randomUUID(), name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Friend ${number}`,
+        code, color, enabled: true, tiles, updatedAt: Date.now(),
+      });
+    } else {
+      if (index < 0) return {error: 'This profile is no longer saved.'};
+      const profile = sharedProfiles[index];
+      if (action === 'remove') {
+        sharedProfiles.splice(index, 1);
+      } else if (action === 'toggle') {
+        profile.enabled = enabled === true;
+      } else {
+        profile.tiles = await fetchSharedTiles(profile.code);
+        profile.updatedAt = Date.now();
+      }
     }
-    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
-    const code = action === 'save' ? parseShareCode(link) : sharedProfile?.code;
-    if (!code) return {error: 'Add a share link first.'};
-    const tiles = await fetchSharedTiles(code);
-    const profile = {code, tiles, updatedAt: Date.now()};
-    await browser.storage.local.set({sharedProfile: profile});
-    return sharedProfileSummary(profile);
+    await browser.storage.local.set({sharedProfiles});
+    return summarizeSharedProfiles(sharedProfiles);
   } catch (error) {
     return {error: error.message};
   } finally {

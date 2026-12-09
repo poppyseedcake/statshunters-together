@@ -65,16 +65,39 @@ window.addEventListener('message', async event => {
   }
 });
 
+function publishSharedProfiles(profiles) {
+  sendData('sharedProfiles', profiles.filter(profile => profile.enabled).map(({id, color, tiles}) => ({id, color, tiles})));
+}
+
+function requestRouteSummary() {
+  return new Promise(resolve => {
+    const requestId = crypto.randomUUID();
+    const receive = event => {
+      if (event.source === window && event.data?.from === 'statshunters' &&
+          event.data.type === 'routeSummary' && event.data.requestId === requestId) finish(event.data.summary);
+    };
+    function finish(summary) {
+      clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      resolve(summary);
+    }
+    const timeout = setTimeout(() => finish(null), 750);
+    window.addEventListener('message', receive);
+    sendData('routeSummaryRequest', requestId);
+  });
+}
+
 browser.runtime.onMessage.addListener((message, sender) => {
-  if (sender.url === browser.runtime.getURL('options.html') &&
-      message.key === 'refresh' && ['cache', 'colors'].includes(message.value)) {
+  if (sender.url !== browser.runtime.getURL('options.html')) return;
+  if (message.key === 'routeSummary') return requestRouteSummary();
+  if (message.key === 'refresh' && ['cache', 'colors'].includes(message.value)) {
     sendData('refresh', message.value);
   }
 });
 
 browser.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') {
-    if (changes.sharedProfile) sendData('sharedTiles', changes.sharedProfile.newValue?.tiles ?? []);
+    if (changes.sharedProfiles) publishSharedProfiles(changes.sharedProfiles.newValue ?? []);
     if (changes.ownAccount) publishOwnAccount(await browser.runtime.sendMessage({type: 'ownAccountReady'}));
     return;
   }
@@ -91,17 +114,17 @@ const overlay = document.createElement('script');
 overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
 overlay.onload = async () => {
   overlay.remove();
-  const [settings, account, {sharedProfile}] = await Promise.all([
+  const [settings, account, {sharedProfiles = []}] = await Promise.all([
     browser.storage.sync.get(null),
     browser.runtime.sendMessage({type: 'ownAccountReady'}),
-    browser.storage.local.get('sharedProfile'),
+    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get('sharedProfiles')),
   ]);
-  if (!account.configured && !sharedProfile) {
+  if (!account.configured && sharedProfiles.length === 0) {
     alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
   }
   for (const key of settingKeys) sendData(key, settings[key]);
   sendFilters(settings);
-  if (sharedProfile) sendData('sharedTiles', sharedProfile.tiles);
+  publishSharedProfiles(sharedProfiles);
   publishOwnAccount(account);
 };
 (document.head || document.documentElement).appendChild(overlay);
