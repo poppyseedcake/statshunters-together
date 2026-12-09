@@ -63,6 +63,7 @@ async function fetchSharedTiles(code) {
 }
 
 const profileColors = ['#1558D6', '#00835A', '#8A3EB4', '#B45D00', '#00798A', '#B92C74'];
+const mapModes = new Set(['individual', 'missing-all', 'missing-any', 'visited-all']);
 const sharedProfilesReady = migrateSharedProfiles();
 
 async function migrateSharedProfiles() {
@@ -76,24 +77,29 @@ async function migrateSharedProfiles() {
   await browser.storage.local.remove('sharedProfile');
 }
 
-function summarizeSharedProfiles(profiles) {
-  return {profiles: profiles.map(({id, name, color, enabled, tiles, updatedAt}) => ({
+function summarizeSharedProfiles(profiles, mode) {
+  return {mode: mode ?? 'individual', profiles: profiles.map(({id, name, color, enabled, tiles, updatedAt}) => ({
     id, name, color, enabled, count: tiles.length, updatedAt,
   }))};
 }
 
-async function updateSharedProfile(action, {id, name, link, enabled} = {}) {
+async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
   await sharedProfilesReady;
   if (action === 'status') {
-    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
-    return summarizeSharedProfiles(sharedProfiles);
+    const {sharedProfiles = [], sharedMapMode} = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode']);
+    return summarizeSharedProfiles(sharedProfiles, sharedMapMode);
   }
-  if (!['add', 'remove', 'refresh', 'toggle'].includes(action)) return {error: 'Unknown action.'};
+  if (!['add', 'remove', 'refresh', 'toggle', 'color', 'mode'].includes(action)) return {error: 'Unknown action.'};
   if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};
 
   updatingSharedProfile = true;
   try {
-    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
+    const {sharedProfiles = [], sharedMapMode} = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode']);
+    if (action === 'mode') {
+      if (!mapModes.has(mode)) return {error: 'Select a map mode.'};
+      await browser.storage.local.set({sharedMapMode: mode});
+      return summarizeSharedProfiles(sharedProfiles, mode);
+    }
     const index = sharedProfiles.findIndex(profile => profile.id === id);
     if (action === 'add') {
       const code = parseShareCode(link);
@@ -114,13 +120,16 @@ async function updateSharedProfile(action, {id, name, link, enabled} = {}) {
         sharedProfiles.splice(index, 1);
       } else if (action === 'toggle') {
         profile.enabled = enabled === true;
+      } else if (action === 'color') {
+        if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
+        profile.color = color;
       } else {
         profile.tiles = await fetchSharedTiles(profile.code);
         profile.updatedAt = Date.now();
       }
     }
     await browser.storage.local.set({sharedProfiles});
-    return summarizeSharedProfiles(sharedProfiles);
+    return summarizeSharedProfiles(sharedProfiles, sharedMapMode);
   } catch (error) {
     return {error: error.message};
   } finally {

@@ -3,6 +3,17 @@ const sharedName = document.getElementById('shared-name');
 const sharedLink = document.getElementById('shared-link');
 const sharedStatus = document.getElementById('shared-status');
 const sharedList = document.getElementById('shared-list');
+const friendsContent = document.getElementById('friends-content');
+const addFriend = document.getElementById('add-friend');
+const addFriendToggle = document.getElementById('add-friend-toggle');
+const mapMode = document.getElementById('map-mode');
+const modeHints = {
+  individual: 'Inset colors show where profiles overlap.',
+  'missing-all': 'Amber: no selected profile has visited these tiles.',
+  'missing-any': 'Pink: at least one selected profile is missing these tiles.',
+  'visited-all': 'Green: every selected profile has visited these tiles.',
+};
+let currentMode = 'individual';
 let profiles = [];
 
 function showSharedStatus(message, isError = false) {
@@ -21,16 +32,25 @@ function renderSharedProfiles() {
     checkbox.checked = profile.enabled;
     checkbox.id = `profile-${profile.id}`;
     checkbox.addEventListener('change', () => runSharedAction('toggle', {id: profile.id, enabled: checkbox.checked}));
-    const color = document.createElement('span');
+    label.append(checkbox, profile.name);
+    const color = document.createElement('input');
+    color.type = 'color';
     color.className = 'profile-color';
-    color.style.backgroundColor = profile.color;
-    label.append(checkbox, color, profile.name);
+    color.id = `color-${profile.id}`;
+    color.value = profile.color;
+    color.setAttribute('aria-label', `Map color for ${profile.name}`);
+    color.title = `Map color for ${profile.name}`;
+    color.addEventListener('change', () => runSharedAction('color', {id: profile.id, color: color.value}));
+    const heading = document.createElement('div');
+    heading.className = 'profile-row';
+    heading.append(label, color);
 
     const details = document.createElement('p');
     details.className = 'profile-details';
     const count = profile.count === 1 ? '1 tile' : `${profile.count.toLocaleString()} tiles`;
-    details.textContent = `${count} · Updated ${new Date(profile.updatedAt).toLocaleString()}`;
-    row.append(label, details);
+    const updated = new Date(profile.updatedAt).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'});
+    details.textContent = `${count} · Updated ${updated}`;
+    row.append(heading, details);
     for (const [action, title] of [['refresh', 'Refresh'], ['remove', 'Remove']]) {
       const button = document.createElement('input');
       button.type = 'button';
@@ -72,7 +92,7 @@ async function loadRouteSummary() {
 }
 
 async function runSharedAction(action, details = {}) {
-  const controls = [...sharedForm.querySelectorAll('input')];
+  const controls = [...friendsContent.querySelectorAll('input, select')];
   const focused = document.activeElement?.id;
   controls.forEach(control => { control.disabled = true; });
   if (action === 'add' || action === 'refresh') showSharedStatus('Loading shared tiles…');
@@ -80,18 +100,29 @@ async function runSharedAction(action, details = {}) {
     const result = await browser.runtime.sendMessage({sharedProfile: action, ...details});
     if (result.error) {
       renderSharedProfiles();
+      mapMode.value = currentMode;
       showSharedStatus(result.error, true);
       return;
     }
-    if (action === 'add') sharedName.value = sharedLink.value = '';
+    if (action === 'add') {
+      sharedName.value = sharedLink.value = '';
+      addFriend.open = false;
+    }
     profiles = result.profiles;
+    currentMode = result.mode;
+    mapMode.value = currentMode;
+    document.getElementById('map-mode-hint').textContent = modeHints[currentMode] +
+      (currentMode.startsWith('missing-') ? ' Zoom in to compare the visible map.' : '');
     renderSharedProfiles();
     showSharedStatus('');
   } catch {
     showSharedStatus('Could not access the shared profiles. Try again.', true);
   } finally {
     controls.forEach(control => { control.disabled = false; });
-    if (focused && action !== 'status') (document.getElementById(focused) || sharedLink).focus();
+    if (focused && action !== 'status') {
+      const target = action === 'add' && !addFriend.open ? addFriendToggle : document.getElementById(focused);
+      (target || addFriendToggle).focus();
+    }
     loadRouteSummary();
   }
 }
@@ -100,4 +131,5 @@ sharedForm.addEventListener('submit', event => {
   event.preventDefault();
   runSharedAction('add', {name: sharedName.value, link: sharedLink.value.trim()});
 });
+mapMode.addEventListener('change', () => runSharedAction('mode', {mode: mapMode.value}));
 runSharedAction('status');

@@ -46,7 +46,7 @@
       }
 
       #shared-status {
-        margin: 0 0 8px;
+        margin: 6px 0;
       }
 
       #shared-status[data-error] {
@@ -62,7 +62,25 @@
 
       #shared-list li {
         padding: 8px 0;
-        border-bottom: 1px solid #ddd;
+      }
+
+      #shared-list li + li {
+        border-top: 1px solid #ddd;
+      }
+
+      .profile-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      #shared-list .profile-color {
+        width: 28px;
+        height: 24px;
+        flex: 0 0 28px;
+        padding: 0;
+        cursor: pointer;
       }
 
       .profile-label {
@@ -73,10 +91,40 @@
         overflow-wrap: anywhere;
       }
 
-      .profile-color {
-        width: 10px;
-        height: 10px;
-        flex: 0 0 10px;
+      #map-mode {
+        box-sizing: border-box;
+        display: block;
+        width: 100%;
+        margin-top: 4px;
+      }
+
+      #map-mode-hint {
+        margin: 4px 0 0;
+        color: #535353;
+      }
+
+      #add-friend {
+        margin: 8px 0 12px;
+      }
+
+      #add-friend summary {
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      #shared-profile {
+        margin-top: 6px;
+      }
+
+      .main .block > summary.header {
+        text-align: left;
+        padding-inline: 8px;
+      }
+
+      #friends-section:not([open]) > .content,
+      #route-summary:not([open]) > .content,
+      #add-friend:not([open]) > form {
+        display: none;
       }
 
       .profile-details {
@@ -471,25 +519,38 @@
             <div id="api-code-status" role="status"></div>
           </div>
         </div>
-        <div class="block">
-          <div class="header" id="shared-heading">Friends’ tiles</div>
-          <form class="content" id="shared-profile" aria-labelledby="shared-heading">
-            <label for="shared-name">Name (optional)</label>
-            <input id="shared-name" type="text" maxlength="40" />
-            <label for="shared-link">StatsHunters share link</label>
-            <input id="shared-link" type="url" placeholder="https://www.statshunters.com/share/…" required />
-            <p id="shared-status" role="status" tabindex="-1" hidden></p>
-            <input type="submit" id="shared-save" value="Add friend" />
+        <details class="block" id="friends-section" open>
+          <summary class="header" id="shared-heading">Friends’ tiles</summary>
+          <div class="content" id="friends-content">
             <ul id="shared-list" aria-label="Saved friends"></ul>
-          </form>
-        </div>
-        <div class="block" id="route-summary" hidden>
-          <div class="header">New tiles on route</div>
+            <p id="shared-status" role="status" hidden></p>
+            <details id="add-friend">
+              <summary id="add-friend-toggle">Add friend</summary>
+              <form id="shared-profile" aria-labelledby="add-friend-toggle">
+                <label for="shared-name">Name (optional)</label>
+                <input id="shared-name" type="text" maxlength="40" />
+                <label for="shared-link">StatsHunters share link</label>
+                <input id="shared-link" type="url" placeholder="https://statshunters.com/share/…" required />
+                <input type="submit" id="shared-save" value="Add" />
+              </form>
+            </details>
+            <label for="map-mode">Map mode</label>
+            <select id="map-mode" aria-describedby="map-mode-hint">
+              <option value="individual">Individual colors</option>
+              <option value="missing-all">Missing for everyone</option>
+              <option value="missing-any">Missing for at least one person</option>
+              <option value="visited-all">Visited by everyone</option>
+            </select>
+            <p id="map-mode-hint"></p>
+          </div>
+        </details>
+        <details class="block" id="route-summary" hidden open>
+          <summary class="header">New tiles on route</summary>
           <div class="content">
             <p class="profile-details" id="route-total"></p>
             <ul id="route-counts"></ul>
           </div>
-        </div>
+        </details>
         <div id="footer">
           <div id="version"></div>
           <div id="reload-cache">Reload data</div>

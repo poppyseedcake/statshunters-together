@@ -97,6 +97,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
 browser.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') {
+    if (changes.sharedMapMode) sendData('sharedMapMode', changes.sharedMapMode.newValue || 'individual');
     if (changes.sharedProfiles) publishSharedProfiles(changes.sharedProfiles.newValue ?? []);
     if (changes.ownAccount) publishOwnAccount(await browser.runtime.sendMessage({type: 'ownAccountReady'}));
     return;
@@ -114,16 +115,17 @@ const overlay = document.createElement('script');
 overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
 overlay.onload = async () => {
   overlay.remove();
-  const [settings, account, {sharedProfiles = []}] = await Promise.all([
+  const [settings, account, {sharedProfiles = [], sharedMapMode = 'individual'}] = await Promise.all([
     browser.storage.sync.get(null),
     browser.runtime.sendMessage({type: 'ownAccountReady'}),
-    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get('sharedProfiles')),
+    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode'])),
   ]);
   if (!account.configured && sharedProfiles.length === 0) {
     alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
   }
   for (const key of settingKeys) sendData(key, settings[key]);
   sendFilters(settings);
+  sendData('sharedMapMode', sharedMapMode);
   publishSharedProfiles(sharedProfiles);
   publishOwnAccount(account);
 };

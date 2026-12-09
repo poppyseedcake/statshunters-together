@@ -1029,6 +1029,10 @@ var tilesToOutlineGeoJSON = function (tiles) {
 * Draw grid
 */
 var drawGrid = function () {
+  if (sharedMapMode === 'missing-all' || sharedMapMode === 'missing-any') {
+    clearTimeout(comparisonTimer);
+    comparisonTimer = setTimeout(drawComparisonTiles, 100);
+  }
   if (!statshuntersTilesLoaded) {
     return;
   }
@@ -1637,11 +1641,8 @@ var calcTile = function (item) {
   return { x: x, y: y };
 }
 
-/**
-* Get grid lines
-*/
-var getGridLines = function () {
-  var tileCoords = [];
+// Normalize viewport bounds across the supported map engines.
+function getViewportCorners() {
   if (window.routeType == 'mapy') {
     var bounds = window.routeMap.getViewport();
     var nw = { lat: bounds.rty, lng: bounds.lbx };
@@ -1666,6 +1667,12 @@ var getGridLines = function () {
     var nw = bounds.getNorthWest();
     var se = bounds.getSouthEast();
   }
+  return {nw, se};
+}
+
+var getGridLines = function () {
+  var tileCoords = [];
+  var {nw, se} = getViewportCorners();
   var nwt = calcTile(nw)
   var set = calcTile(se)
 
@@ -1730,7 +1737,8 @@ var draw = function (layer, features) {
     return;
   }
 
-  if (statshuntersDisable || statshuntersHiddenByPage || !statshuntersTypes[layer].show || (layer == 'cluster' && !statshuntersTypes['maxCluster'].show)) {
+  if ((sharedMapMode !== 'individual' && personalTileLayers.has(layer)) ||
+      statshuntersDisable || statshuntersHiddenByPage || !statshuntersTypes[layer].show || (layer == 'cluster' && !statshuntersTypes['maxCluster'].show)) {
     removeLayerFromMap(layer);
     return;
   }
@@ -1899,6 +1907,16 @@ function isSharedLayer(type) {
 }
 
 var sharedLayerIds = [];
+var sharedMapMode = 'individual';
+var comparisonTimer;
+const personalTileLayers = new Set(['tile', 'maxCluster', 'cluster', 'square']);
+const comparisonLayer = 'sharedTile-comparison';
+const comparisonColors = {'missing-all': '#945400', 'missing-any': '#A92C72', 'visited-all': '#02724D'};
+const tileKey = ([x, y]) => `${x}-${y}`;
+
+function selectedOwnTiles() {
+  return ownAccountConfigured && statshuntersTypes.tile.show ? statshuntersTypes.tile.data : null;
+}
 
 function setSharedProfiles(profiles) {
   const nextLayers = profiles.map(profile => `sharedTile-${profile.id}`);
@@ -1918,21 +1936,131 @@ function setSharedProfiles(profiles) {
   });
   sharedLayerIds = nextLayers;
   drawSharedTiles();
+  bringPathLayerToFront();
 }
 
-var drawSharedTiles = function () {
+function drawSharedTiles() {
   if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (sharedMapMode !== 'individual') {
+    for (const id of sharedLayerIds) hideSharedLayer(id);
+    drawComparisonTiles();
+    return;
+  }
+  hideSharedLayer(comparisonLayer);
+  if (statshuntersDisable || statshuntersHiddenByPage) {
+    for (const id of sharedLayerIds) hideSharedLayer(id);
+    return;
+  }
+
+  const ownTiles = new Set((selectedOwnTiles() ?? []).map(tileKey));
+  const sharedByTile = new Map();
+  for (const id of sharedLayerIds) {
+    for (const tile of statshuntersTypes[id].data) {
+      const key = tileKey(tile);
+      if (!sharedByTile.has(key)) sharedByTile.set(key, []);
+      sharedByTile.get(key).push(id);
+    }
+  }
   for (const id of sharedLayerIds) {
     const layer = statshuntersTypes[id];
-    if (statshuntersDisable || statshuntersHiddenByPage || !layer.show) {
-      if (statshuntersLayers[id]) removeLayerFromMap(id);
+    if (!layer.show) {
+      hideSharedLayer(id);
       continue;
     }
-    const features = statshuntersShowTilesAsOutline
-      ? tilesToOutlineGeoJSON(layer.data) || []
-      : createFeatures(layer.data);
-    draw(id, features);
+    const fullTiles = [];
+    const insets = [];
+    for (const tile of layer.data) {
+      const key = tileKey(tile);
+      const matching = sharedByTile.get(key);
+      if (matching.length === 1 && !ownTiles.has(key)) {
+        fullTiles.push(tile);
+      } else {
+        insets.push(sharedTileInset(tile, matching.indexOf(id), matching.length));
+      }
+    }
+    const polygons = statshuntersShowTilesAsOutline
+      ? tilesToOutlineGeoJSON(fullTiles) || []
+      : createFeatures(fullTiles);
+    draw(id, polygons.concat(insets));
   }
+}
+
+// Draw an inset for each friend when their tile overlaps another profile.
+// This leaves the personal tile and neighboring friend colors visible.
+function sharedTileInset([x, y], index, count) {
+  const width = 0.72 / count;
+  const west = tile2long(x + 0.14 + index * width, 14);
+  const east = tile2long(x + 0.14 + (index + 0.82) * width, 14);
+  const north = tile2lat(y + 0.24, 14);
+  const south = tile2lat(y + 0.76, 14);
+  return {type: 'Feature', geometry: {type: 'Polygon', coordinates: [[[west, south], [east, south], [east, north], [west, north], [west, south]]]}};
+}
+
+function hideSharedLayer(layer) {
+  if (statshuntersLayers[layer] === undefined) return;
+  removeLayerFromMap(layer);
+  delete statshuntersLayers[layer];
+}
+
+function drawComparisonTiles() {
+  if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (statshuntersDisable || statshuntersHiddenByPage || !comparisonColors[sharedMapMode]) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  const own = selectedOwnTiles();
+  const isVisitedMode = sharedMapMode === 'visited-all';
+  const visible = isVisitedMode ? null : comparisonViewport();
+  if ((!isVisitedMode && !visible) || (own === null ? sharedLayerIds.length === 0 : !statshuntersTilesLoaded)) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  const sets = sharedLayerIds.map(id => new Set(statshuntersTypes[id].data.map(tileKey)));
+  if (own !== null) sets.push(new Set(own.map(tileKey)));
+  let tiles;
+  if (isVisitedMode) {
+    const smallest = sets.reduce((a, b) => a.size <= b.size ? a : b);
+    tiles = [...smallest].filter(key => sets.every(set => set.has(key))).map(key => key.split('-').map(Number));
+  } else {
+    tiles = selectComparisonTiles(visible, sets, sharedMapMode);
+  }
+  if (tiles.length === 0) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  statshuntersTypes[comparisonLayer] = {color: comparisonColors[sharedMapMode], show: true, below: [], zindex: 13, opacity: 0.4};
+  draw(comparisonLayer, createFeatures(tiles));
+}
+
+function comparisonViewport() {
+  let corners;
+  try {
+    corners = getViewportCorners();
+  } catch {
+    return null;
+  }
+  const {nw, se} = corners;
+  if (![nw.lat, nw.lng, se.lat, se.lng].every(Number.isFinite)) return null;
+  const minX = long2tile(nw.lng, 14);
+  const maxX = long2tile(se.lng < nw.lng ? se.lng + 360 : se.lng, 14);
+  const clampLatitude = lat => Math.min(85.051128, Math.max(-85.051128, lat));
+  const minY = lat2tile(clampLatitude(nw.lat), 14);
+  const maxY = lat2tile(clampLatitude(se.lat), 14);
+  const tileCount = (maxX - minX + 1) * (maxY - minY + 1);
+  return tileCount > 0 && tileCount <= 4096 ? {minX, maxX, minY, maxY} : null;
+}
+
+function selectComparisonTiles({minX, maxX, minY, maxY}, sets, mode) {
+  const tiles = [];
+  for (let x = minX; x <= maxX; x++) {
+    const wrappedX = ((x % 16384) + 16384) % 16384;
+    for (let y = minY; y <= maxY; y++) {
+      const key = tileKey([wrappedX, y]);
+      const visited = sets.filter(set => set.has(key)).length;
+      if (mode === 'missing-all' ? visited === 0 : visited < sets.length) tiles.push([x, y]);
+    }
+  }
+  return tiles;
 }
 
 function summarizeRoute() {
@@ -2550,7 +2678,7 @@ var redrawMapyWasmFillCanvas = function () {
 
   var project = getMapyWasmProject(rect);
 
-  const order = [...mapyWasmFillTypeOrder.slice(0, -1), ...sharedLayerIds, 'badges'];
+  const order = [...mapyWasmFillTypeOrder.slice(0, -1), ...sharedLayerIds, comparisonLayer, 'badges'];
   order.forEach(function (type) {
     var data = mapyWasmFillData[type];
     var typeOpts = statshuntersTypes[type];
@@ -3801,6 +3929,10 @@ window.addEventListener('message', function (ev) {
   }
 
   switch (ev.data.key) {
+    case 'sharedMapMode':
+      sharedMapMode = ev.data.value;
+      if (window.routeMap) drawAllWait();
+      break;
     case 'sharedProfiles':
       setSharedProfiles(ev.data.value);
       break;
