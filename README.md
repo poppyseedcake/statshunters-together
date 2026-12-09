@@ -2,16 +2,18 @@
 
 ![SH Together logo](assets/sh-together-logo.png)
 
-SH Together is an independent Firefox extension based on StatsHunters. This
-development version targets BikeRouter and provides the original single-profile
-tile overlay. Comparing shared profiles is the next stage of development.
+SH Together is an independent Firefox extension based on StatsHunters. It uses
+the StatsHunters 3.4.5 single-profile tile overlay and its full list of supported
+route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
+Mapy.com, and GPX Studio. Comparing shared profiles is the next stage of development.
 
 ## Local development
 
 In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary
-Add-on**, and select `manifest.json`. Open [BikeRouter](https://bikerouter.de/) in
-that Firefox profile. Keep the official extension disabled in the test profile
-so that only one overlay runs on the page.
+Add-on**, and select `manifest.json`. Open a supported planner such as
+[BikeRouter](https://bikerouter.de/) or [GPX Studio](https://gpx.studio/) in that
+Firefox profile. Keep the official extension disabled in the test profile so
+that only one overlay runs on the page.
 
 Use a temporary profile for smoke tests. The baseline uses the original
 StatsHunters API integration, which passes the API code to the page script.
