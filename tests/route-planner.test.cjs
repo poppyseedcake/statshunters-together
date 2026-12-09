@@ -466,6 +466,63 @@ test('Ride with GPS keeps incoming overlay IDs and sources without duplicating t
   assert.equal(withoutSource.sources[friend], sources.get(friend));
 });
 
+test('disconnecting during a Ride with GPS style load discards stale layers and orphaned sources', () => {
+  const {map, layers, sources} = mapboxFixture();
+  map.setStyle = (next, {transformStyle, initial}) => {
+    const previous = initial ? undefined : {layers: [...layers.values()], sources: Object.fromEntries(sources)};
+    return () => transformStyle(previous, next);
+  };
+  const {env} = overlay('ridewithgps', map);
+  env.addRouteEventListeners();
+  env.applyOwnAccount({configured: true, version: 1});
+  vm.runInContext(`
+    statshuntersTilesLoaded = statshuntersTypes.activities.show = true;
+    draw('activities', [{type: 'Feature', geometry: {type: 'LineString', coordinates: [[1, 1], [1.01, 1]]}}]);
+  `, env);
+  const activity = 'sh-together-activities';
+  const orphan = 'sh-together-squarePlanner';
+  const plannerLayer = {id: 'activities', type: 'line', source: 'activities'};
+  const plannerSource = {type: 'geojson', data: null};
+  const activitySource = sources.get(activity);
+  const incoming = {
+    layers: [plannerLayer, layers.get(activity)],
+    sources: {activities: plannerSource, [activity]: activitySource, [orphan]: activitySource},
+  };
+  const finish = map.setStyle(incoming, {diff: false});
+  const finishWithPreviousOnly = map.setStyle({layers: [plannerLayer], sources: {activities: plannerSource}}, {diff: false});
+  const finishWithoutPrevious = map.setStyle(incoming, {diff: false, initial: true});
+  env.applyOwnAccount({configured: false, version: 2});
+
+  for (const next of [finish(), finishWithPreviousOnly(), finishWithoutPrevious(), map.setStyle(incoming, {})()]) {
+    assert.deepEqual([...next.layers], [plannerLayer]);
+    assert.deepEqual(Object.keys(next.sources), ['activities']);
+    assert.equal(next.sources.activities, plannerSource);
+  }
+});
+
+test('Ride with GPS style diff keeps freshly redrawn friends after an account switch', () => {
+  const {map, layers, sources} = mapboxFixture();
+  map.setStyle = (next, {transformStyle}) =>
+    () => transformStyle({layers: [...layers.values()], sources: Object.fromEntries(sources)}, next);
+  const {env} = overlay('ridewithgps', map);
+  env.addRouteEventListeners();
+  env.applyOwnAccount({configured: true, version: 1});
+  vm.runInContext(`
+    statshuntersMapLoaded = statshuntersTilesLoaded = statshuntersTypes.tile.show = true;
+    statshuntersTypes.tile.data = [[6, 6]];
+    setSharedProfiles([{id: 'friend', tiles: [[6, 6]], color: '#000000'}]);
+  `, env);
+  const friend = 'sh-together-sharedTile-friend';
+  const staleData = copy(sources.get(friend).data);
+  const finish = map.setStyle({layers: [layers.get(friend)], sources: {[friend]: {type: 'geojson', data: staleData}}}, {});
+  env.applyOwnAccount({configured: false, version: 2});
+  assert.notDeepEqual(copy(sources.get(friend).data), staleData);
+  const next = finish();
+  assert.equal(next.layers.length, 1);
+  assert.equal(next.layers[0], layers.get(friend));
+  assert.equal(next.sources[friend], sources.get(friend));
+});
+
 test('Strava discards the previous route after the planner replaces the map', () => {
   const map = {getStyle: () => ({layers: []}), on: noop};
   const {env, emit} = overlay('strava', map);

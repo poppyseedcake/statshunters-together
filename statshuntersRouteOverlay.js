@@ -350,38 +350,23 @@ var addRouteEventListeners = function () {
         window.routeMap.addListener('zoom_changed', drawGrid)
         window.routeMap.addListener('dragend', drawGrid)
       } else {
-        window.routeMap.on('moveend', drawGrid);
+        const map = window.routeMap;
+        map.on('moveend', drawGrid);
 
         // Intercept setStyle to preserve our custom layers so RWGPS route
         // updates don't wipe them, eliminating the redraw flicker.
-        var origSetStyle = window.routeMap.setStyle.bind(window.routeMap);
-        window.routeMap.setStyle = function (style, options) {
+        const origSetStyle = map.setStyle.bind(map);
+        map.setStyle = function (style, options) {
+          const accountVersion = ownAccountVersion;
           return origSetStyle(style, {
             ...options,
-            transformStyle: (previousStyle, nextStyle) => {
-              if (!previousStyle) return nextStyle;
-              const nextLayers = nextStyle.layers ?? [];
-              const nextSources = nextStyle.sources ?? {};
-              const nextLayerIds = new Set(nextLayers.map(layer => layer.id));
-              const preservedLayers = (previousStyle.layers ?? [])
-                .filter(layer => isOverlayMapboxLayer(layer) && !nextLayerIds.has(layer.id));
-              const sourceIds = new Set([...preservedLayers, ...nextLayers.filter(isOverlayMapboxLayer)]
-                .map(layer => layer.source));
-              const preservedSources = Object.fromEntries(
-                Object.entries(previousStyle.sources ?? {})
-                  .filter(([id]) => sourceIds.has(id) && !Object.hasOwn(nextSources, id))
-              );
-              return {
-                ...nextStyle,
-                sources: {...preservedSources, ...nextSources},
-                layers: [...nextLayers, ...preservedLayers]
-              };
-            }
+            transformStyle: (previousStyle, nextStyle) => preserveRwgpsOverlays(previousStyle, nextStyle, accountVersion)
           });
         };
 
-        window.routeMap.on('style.load', () => {
-          if (!window.routeMap.getSource(overlayLayerId('tile'))) {
+        map.on('style.load', () => {
+          if (map !== window.routeMap) return;
+          if (!map.getSource(overlayLayerId('tile'))) {
             // transformStyle not supported or first load — full redraw needed
             drawAllWait();
             drawActivities();
@@ -1217,12 +1202,44 @@ var getLayerOptionsMapbox = function (type) {
   }
 }
 
+const overlayLayerPrefix = 'sh-together-';
+
 function overlayLayerId(type) {
-  return `sh-together-${type}`;
+  return overlayLayerPrefix + type;
 }
 
 function isOverlayMapboxLayer(layer) {
   return layer?.metadata?.['statshunters:overlay'] === true;
+}
+
+function isCurrentAccountOverlay(layer) {
+  return isOverlayMapboxLayer(layer) && layer.metadata['statshunters:accountVersion'] === ownAccountVersion;
+}
+
+function preserveRwgpsOverlays(previousStyle, nextStyle, accountVersion) {
+  const requestIsCurrent = accountVersion === ownAccountVersion;
+  const rejectedSources = new Set();
+  const nextLayers = (nextStyle.layers ?? []).filter(layer => {
+    if (!isOverlayMapboxLayer(layer) || (requestIsCurrent && isCurrentAccountOverlay(layer))) return true;
+    rejectedSources.add(layer.source);
+    return false;
+  });
+  const nextLayerIds = new Set(nextLayers.map(layer => layer.id));
+  const preservedLayers = (previousStyle?.layers ?? [])
+    .filter(layer => isCurrentAccountOverlay(layer) && !nextLayerIds.has(layer.id));
+  const layers = [...nextLayers, ...preservedLayers];
+  const overlaySources = new Set(layers.filter(isCurrentAccountOverlay).map(layer => layer.source));
+  const plannerSources = new Set(nextLayers.filter(layer => !isOverlayMapboxLayer(layer)).map(layer => layer.source));
+
+  const nextSources = Object.fromEntries(Object.entries(nextStyle.sources ?? {}).filter(([id]) => {
+    if (rejectedSources.has(id)) return false;
+    if (!id.startsWith(overlayLayerPrefix) || plannerSources.has(id)) return true;
+    return requestIsCurrent && overlaySources.has(id);
+  }));
+  const preservedSources = Object.fromEntries(Object.entries(previousStyle?.sources ?? {})
+    .filter(([id]) => overlaySources.has(id) && !Object.hasOwn(nextSources, id)));
+
+  return {...nextStyle, sources: {...preservedSources, ...nextSources}, layers};
 }
 
 const overlayStatesByMap = new WeakMap();
@@ -1422,7 +1439,12 @@ var addLayerToMapMapbox = function (data, type) {
   const id = overlayLayerId(type);
   const {layers} = overlayState(map);
   try {
-    const layer = map.getLayer(id);
+    let layer = map.getLayer(id);
+    if (isOverlayMapboxLayer(layer) && !isCurrentAccountOverlay(layer)) {
+      removeLayerFromMapbox(type, true);
+      layer = map.getLayer(id);
+      if (layer) return;
+    }
     const source = map.getSource(id);
     // A style reload can recreate a source alongside its tagged layer.
     if (layer ? !isOverlayMapboxLayer(layer) : source && source !== layers.get(type)) return;
@@ -1436,7 +1458,10 @@ var addLayerToMapMapbox = function (data, type) {
     }
     layers.set(type, map.getSource(id));
 
-    const options = {...getLayerOptionsMapbox(type), id, source: id, metadata: {'statshunters:overlay': true}};
+    const options = {
+      ...getLayerOptionsMapbox(type), id, source: id,
+      metadata: {'statshunters:overlay': true, 'statshunters:accountVersion': ownAccountVersion},
+    };
     if (type == 'badges') {
       addBadgeHoverMapbox();
     }
