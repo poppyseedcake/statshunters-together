@@ -13,7 +13,8 @@ In **Friends’ tiles**, paste a StatsHunters Share Link with the heatmap enable
 Enter a name if you like, then select **Add friend**. Each profile has its own
 color, visibility checkbox, tile count, and last successful import time.
 Use the color swatch next to a profile to change its map color.
-**Refresh** updates that profile. **Remove** clears its saved link and tiles.
+Hover over a friend's row or focus its checkbox to show the **Refresh** and
+**Remove** icons. Hover over the name to see it in full.
 The extension stores names and share codes locally. The planner gets the
 enabled layers with their colors and coordinates.
 
@@ -23,10 +24,12 @@ color applies to all of your visited tiles in individual mode.
 
 **Map mode** offers individual colors, tiles missing for everyone, tiles
 missing for at least one person, and tiles visited by everyone. In individual
-mode, overlapping friends appear as color insets so the personal tile remains
-visible. Comparison modes use the enabled friends and your personal tiles
-when **Show tiles** is enabled. Zoom in to highlight missing tiles in the
-visible area.
+mode, each tile uses the colors of the selected profiles that visited it.
+**Missing for at least one person** uses the colors of the selected profiles
+that are missing each tile. When several profiles match a tile, it is split
+into equal colored bands. Comparison modes use the enabled friends
+and your personal tiles when **You** and **Show tiles** are enabled. Zoom in
+to highlight missing tiles in the visible area.
 
 Open the popup while planning a route to see **New tiles on route**. A tile
 counts as new for a person when that person's saved data does not contain it.
