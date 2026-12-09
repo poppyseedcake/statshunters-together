@@ -3,7 +3,7 @@ var dataTypes = ['hash', 'tile', 'square', 'squarePlanner', 'squareCorners', 'ma
 var loadSettings = function (type) {
   chrome.storage.sync.get(null, function (result) {
     if (result.hash == null || result.hash == '') {
-      alert('StatsHunters plugin is not setup correctly! API-code is missing click the extension icon to start.');
+      alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
     }
 
     if (type == 'all') {
