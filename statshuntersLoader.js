@@ -1,24 +1,33 @@
-const settingKeys = ['tile', 'square', 'squarePlanner', 'squareCorners', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
+const settingKeys = ['tile', 'square', 'squarePlanner', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
 const cacheKeys = new Map([['tiles', 'ownTileCache'], ['activities', 'ownActivityCache']]);
 const sharedViewKeys = ['sharedViewEnabled', 'sharedOwnEnabled', 'sharedOwnColor'];
 let ownRevision;
 let ownAccountVersion = 0;
+let ownSettingsRequest = 0;
+let sharedViewRequest = 0;
+let sharedProfilesRequest = 0;
 
 function sendData(key, value) {
   window.postMessage({from: 'statshunters', key, value}, '*');
 }
 
-function publishOwnAccount({configured, revision}) {
-  if (ownAccountVersion !== 0 && ownRevision === revision) return;
-  ownRevision = revision;
-  sendData('ownAccount', {configured, version: ++ownAccountVersion});
+async function publishOwnSettings() {
+  const request = ++ownSettingsRequest;
+  const {configured, revision, squareCorners} = await browser.runtime.sendMessage({type: 'ownAccountReady'});
+  if (request !== ownSettingsRequest) return;
+  if (ownAccountVersion === 0 || ownRevision !== revision) {
+    ownRevision = revision;
+    sendData('ownAccount', {configured, version: ++ownAccountVersion});
+  }
+  sendData('squareCorners', squareCorners?.new ?? squareCorners?.cur);
+  return configured;
 }
 
 function sendFilters(settings) {
   sendData('filters', {
     types: Object.keys(settings).filter(key => key.startsWith('types_') && settings[key]).map(key => key.slice(6)),
-    dateFrom: settings.dateFrom,
-    dateTo: settings.dateTo,
+    dateFrom: settings.dateFrom || false,
+    dateTo: settings.dateTo || false,
   });
 }
 
@@ -37,16 +46,7 @@ window.addEventListener('message', async event => {
         sendData('dataError', {endpoint});
         return;
       }
-      if (endpoint === 'tiles' && response.data.square) {
-        const {squareCorners} = await browser.storage.sync.get('squareCorners');
-        if (version !== ownAccountVersion) return;
-        const square = response.data.square;
-        const current = squareCorners?.cur;
-        if (!current || ['x1', 'y1', 'x2', 'y2'].some(key => current[key] !== square[key])) {
-          await browser.storage.sync.set({squareCorners: {cur: square}});
-        }
-      }
-      if (version === ownAccountVersion) sendData('data', {endpoint, data: response.data});
+      sendData('data', {endpoint, data: response.data});
     } catch {
       if (version === ownAccountVersion) sendData('dataError', {endpoint});
     }
@@ -66,12 +66,22 @@ window.addEventListener('message', async event => {
   }
 });
 
-function publishSharedView({sharedViewEnabled, sharedOwnEnabled, sharedOwnColor}) {
+async function publishSharedView() {
+  const request = ++sharedViewRequest;
+  const {sharedViewEnabled, sharedOwnEnabled, sharedOwnColor} = await browser.storage.local.get(sharedViewKeys);
+  if (request !== sharedViewRequest) return;
   sendData('sharedView', {enabled: sharedViewEnabled !== false, ownEnabled: sharedOwnEnabled !== false, ownColor: sharedOwnColor});
 }
 
-function publishSharedProfiles(profiles) {
-  sendData('sharedProfiles', profiles.filter(profile => profile.enabled).map(({id, color, tiles}) => ({id, color, tiles})));
+async function publishSharedProfiles() {
+  const request = ++sharedProfilesRequest;
+  const {sharedProfiles = [], sharedViewEnabled} = await browser.storage.local.get(['sharedProfiles', 'sharedViewEnabled']);
+  if (request !== sharedProfilesRequest) return;
+  const profiles = sharedViewEnabled !== false
+    ? sharedProfiles.filter(profile => profile.enabled).map(({id, color, tiles}) => ({id, color, tiles}))
+    : [];
+  sendData('sharedProfiles', profiles);
+  return sharedProfiles.length;
 }
 
 function requestRouteSummary() {
@@ -102,19 +112,21 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
 browser.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') {
-    if (sharedViewKeys.some(key => changes[key])) {
-      publishSharedView(await browser.storage.local.get(sharedViewKeys));
-    }
     if (changes.sharedMapMode) sendData('sharedMapMode', changes.sharedMapMode.newValue || 'individual');
-    if (changes.sharedProfiles) publishSharedProfiles(changes.sharedProfiles.newValue ?? []);
-    if (changes.ownAccount) publishOwnAccount(await browser.runtime.sendMessage({type: 'ownAccountReady'}));
+    const updates = [];
+    if (sharedViewKeys.some(key => changes[key])) updates.push(publishSharedView());
+    if (changes.sharedProfiles || changes.sharedViewEnabled) updates.push(publishSharedProfiles());
+    if (changes.ownAccount || changes.ownSquareCorners) updates.push(publishOwnSettings());
+    await Promise.all(updates);
     return;
   }
   if (area !== 'sync') return;
   for (const key of settingKeys) {
-    if (changes[key]) sendData(key, changes[key].newValue);
+    if (changes[key] && changes[key].oldValue !== changes[key].newValue) sendData(key, changes[key].newValue);
   }
-  if (Object.keys(changes).some(key => key.startsWith('types_') || key === 'dateFrom' || key === 'dateTo')) {
+  if (Object.entries(changes).some(([key, {oldValue, newValue}]) =>
+    (key.startsWith('types_') || key === 'dateFrom' || key === 'dateTo') &&
+    (oldValue || false) !== (newValue || false))) {
     sendFilters(await browser.storage.sync.get(null));
   }
 });
@@ -123,20 +135,19 @@ const overlay = document.createElement('script');
 overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
 overlay.onload = async () => {
   overlay.remove();
-  const [settings, account, sharedSettings] = await Promise.all([
+  const [settings, {sharedMapMode}] = await Promise.all([
     browser.storage.sync.get(null),
-    browser.runtime.sendMessage({type: 'ownAccountReady'}),
-    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode', ...sharedViewKeys])),
+    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get('sharedMapMode')),
   ]);
-  const {sharedProfiles = [], sharedMapMode = 'individual'} = sharedSettings;
-  if (!account.configured && sharedProfiles.length === 0) {
-    alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
-  }
   for (const key of settingKeys) sendData(key, settings[key]);
   sendFilters(settings);
-  publishSharedView(sharedSettings);
-  sendData('sharedMapMode', sharedMapMode);
-  publishSharedProfiles(sharedProfiles);
-  publishOwnAccount(account);
+  sendData('sharedMapMode', sharedMapMode || 'individual');
+  const [configured, profileCount] = await Promise.all([
+    publishOwnSettings(),
+    publishSharedView().then(publishSharedProfiles),
+  ]);
+  if (configured === false && profileCount === 0) {
+    alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
+  }
 };
 (document.head || document.documentElement).appendChild(overlay);

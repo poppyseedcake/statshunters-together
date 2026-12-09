@@ -144,6 +144,7 @@ var checkLayerForNewTilesAlltrails = function (e) {
 // gpx.studio gives every file a source + layer `gpx-<n>` (first free n), plus
 // `gpx-<n>-waypoints` / `gpx-<n>-direction` which we skip
 var gpxStudioFileId = /^gpx-\d+$/;
+var stravaRouteTiles = null;
 
 var checkLayerForNewTilesGpxStudio = function (e) {
   if (e.dataType == 'source' && gpxStudioFileId.test(e.sourceId)) {
@@ -262,27 +263,8 @@ var addRouteEventListeners = function () {
       break;
     case 'strava':
       window.addEventListener('strava:route:change', (event) => {
-        const route = event.detail;
-
-        if (route.features.length > 0) {
-          const coordinates = route.features[0].geometry.coordinates;
-          var tiles = new Set();
-          coordinates.forEach(function (coor) {
-            let long = long2tile(coor[0], 14);
-            let lat = lat2tile(coor[1], 14);
-            tiles.add(long + "-" + lat);
-          })
-
-          let data = [];
-          tiles.forEach(tile => {
-            var coords = tile.split("-");
-            data.push(coords);
-          });
-
-          statshuntersTypes['newTile'].data = data;
-          drawType('newTile');
-          bringPathLayerToFront();
-        }
+        stravaRouteTiles = getStravaFeatureTiles(event.detail?.features);
+        getNewTiles();
       });
 
       window.routeMap.on('moveend', drawGrid);
@@ -842,14 +824,22 @@ var showZoomInfoWindow = function () {
 * Calc long 2 tile
 */
 var long2tile = function (long, zoom) {
-  return (Math.floor((long + 180) / 360 * Math.pow(2, zoom)));
+  return Math.floor(longitudeInTiles(long, zoom));
+}
+
+function longitudeInTiles(long, zoom) {
+  return (long + 180) / 360 * Math.pow(2, zoom);
 }
 
 /**
 * Calc lat 2 tile
 */
 var lat2tile = function (lat, zoom) {
-  return (Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom)));
+  return Math.floor(latitudeInTiles(lat, zoom));
+}
+
+function latitudeInTiles(lat, zoom) {
+  return (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom);
 }
 
 /**
@@ -1528,7 +1518,7 @@ var addLayerToMapGmap = function (data, type) {
 /**
 * Remove layer from map
 */
-var removeLayerFromMap = function (type) {
+var removeLayerFromMap = function (type, removeSource = false) {
   switch (window.routeType) {
     case 'mapy':
       removeLayerFromMapy(type)
@@ -1552,7 +1542,7 @@ var removeLayerFromMap = function (type) {
       if (rideWithGpsIsGoogle) {
         removeLayerFromGmap(type);
       } else {
-        removeLayerFromMapbox(type);
+        removeLayerFromMapbox(type, removeSource);
       }
       break;
     case 'locusmap':
@@ -1565,7 +1555,7 @@ var removeLayerFromMap = function (type) {
     case 'alltrails':
     case 'trailmap':
     case 'geovelo':
-      removeLayerFromMapbox(type);
+      removeLayerFromMapbox(type, removeSource);
       break;
   }
 }
@@ -1583,7 +1573,7 @@ var removeLayerFromMapy = function (type) {
 /**
 * Remove layer from Mapbox map
 */
-var removeLayerFromMapbox = function (type) {
+var removeLayerFromMapbox = function (type, removeSource) {
   if (!window.routeMap || !window.routeMap.style) {
     return;
   }
@@ -1591,6 +1581,9 @@ var removeLayerFromMapbox = function (type) {
   try {
     if (window.routeMap.getLayer(type)) {
       window.routeMap.removeLayer(type);
+    }
+    if (removeSource && window.routeMap.getSource(type)) {
+      window.routeMap.removeSource(type);
     }
   } catch (e) {
     shDebug('map was torn down while removing layer: ' + e.message);
@@ -3200,25 +3193,58 @@ var getNewTilesForLocus = function() {
 }
 
 var getNewTilesGpxStudio = function () {
-  let tiles = new Set();
-  const layers = window.routeMap.getStyle().layers.filter(function (layer) {
-    return gpxStudioFileId.test(layer.id);
-  });
-
-  layers.forEach(function (layer) {
-    var source = window.routeMap.getSource(layer.source);
-    if (!source || !source._data || !source._data.geojson || !source._data.geojson.features) return;
-    source._data.geojson.features.forEach(function (line) {
-      if (!line.geometry || !line.geometry.coordinates) return;
-      line.geometry.coordinates.forEach(function (coor) {
-        let long = long2tile(coor[0], 14);
-        let lat = lat2tile(coor[1], 14);
-        tiles.add(long + "-" + lat);
-      });
-    });
-  });
-
+  const tiles = new Set();
+  for (const layer of window.routeMap.getStyle()?.layers ?? []) {
+    if (!gpxStudioFileId.test(layer.id)) continue;
+    const data = getSourceGeoJSON(window.routeMap.getSource(layer.source));
+    for (const feature of data?.features ?? []) {
+      const {type, coordinates = []} = feature.geometry ?? {};
+      if (type === 'LineString') addGpxLineTiles(tiles, coordinates);
+      if (type === 'MultiLineString') coordinates.forEach(line => addGpxLineTiles(tiles, line));
+    }
+  }
   return tiles;
+}
+
+function addGpxLineTiles(tiles, coordinates) {
+  let previous;
+  for (const [longitude, latitude] of coordinates) {
+    if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+      previous = undefined;
+      continue;
+    }
+    const wrappedLongitude = longitude < -180 || longitude > 180
+      ? (((longitude + 180) % 360 + 360) % 360) - 180 : longitude;
+    const x = longitudeInTiles(wrappedLongitude, 14);
+    const y = latitudeInTiles(Math.max(-85.051128, Math.min(85.051128, latitude)), 14);
+    const point = [x, y];
+    addGpxSegmentTiles(tiles, previous ?? point, point);
+    previous = point;
+  }
+}
+
+function addGpxSegmentTiles(tiles, [fromX, fromY], [toX, toY]) {
+  const width = 2 ** 14;
+  // Follow the shorter path when two GPX points straddle the antimeridian.
+  if (toX - fromX > width / 2) toX -= width;
+  if (fromX - toX > width / 2) toX += width;
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const stepX = Math.sign(dx);
+  const stepY = Math.sign(dy);
+  let x = Math.floor(fromX);
+  let y = Math.floor(fromY);
+  const endX = Math.floor(toX);
+  const endY = Math.floor(toY);
+  while (true) {
+    tiles.add(tileKey([((x % width) + width) % width, y]));
+    if (x === endX && y === endY) break;
+    // Compare the distance along the segment to the next grid line on each axis.
+    const crossX = x === endX ? Infinity : (x + (stepX > 0 ? 1 : 0) - fromX) / dx;
+    const crossY = y === endY ? Infinity : (y + (stepY > 0 ? 1 : 0) - fromY) / dy;
+    if (crossX <= crossY) x += stepX;
+    if (crossY <= crossX) y += stepY;
+  }
 }
 
 /**
@@ -3312,22 +3338,22 @@ var getNewTilesHammerhead = function () {
 * Get new tiles for type Strava
 */
 var getNewTilesStrava = function () {
-  let tiles = new Set();
-  const layers = window.routeMap.getStyle().layers.filter(function (layer) {
-    return layer.id.match(/^route-.*-polyline/);
-  });
+  if (stravaRouteTiles !== null) return stravaRouteTiles;
+  const tiles = new Set();
+  for (const layer of window.routeMap.getStyle()?.layers ?? []) {
+    if (!/^route-.*-polyline/.test(layer.id)) continue;
+    const data = getSourceGeoJSON(window.routeMap.getSource(layer.source));
+    getStravaFeatureTiles(data?.features, tiles);
+  }
+  return tiles;
+}
 
-  layers.forEach(function (layer) {
-    var source = window.routeMap.getSource(layer.source);
-    source._data.features.map(function (e) {
-      e.geometry.coordinates.forEach(function (coor) {
-        let long = long2tile(coor[0], 14);
-        let lat = lat2tile(coor[1], 14);
-        tiles.add(long + "-" + lat);
-      })
-    });
-  });
-
+function getStravaFeatureTiles(features = [], tiles = new Set()) {
+  for (const feature of features) {
+    const {type, coordinates = []} = feature.geometry ?? {};
+    if (!type || type === 'LineString') addPoints(coordinates, tiles);
+    if (type === 'MultiLineString') coordinates.forEach(line => addPoints(line, tiles));
+  }
   return tiles;
 }
 
@@ -3812,17 +3838,13 @@ var getSquarePlanner = function () {
  * Draw Square Planner
 */
 var drawSquarePlanner = function () {
-  if (statshuntersTypes['squareCorners'].data === undefined || statshuntersTypes['squareCorners'].data.length <= 0) {
+  if (!window.routeMap) return;
+  const square = statshuntersTypes.squareCorners.data;
+  if (!square) {
+    removeLayerFromMap('squarePlanner');
     return;
   }
-  if (statshuntersTypes['squareCorners'].data.hasOwnProperty('cur') && !statshuntersTypes['squareCorners'].data.hasOwnProperty('new')) {
-    statshuntersTypes['squareCorners'].data['new'] = statshuntersTypes['squareCorners'].data.cur;
-  }
-  var first = [statshuntersTypes['squareCorners'].data.new.x1, statshuntersTypes['squareCorners'].data.new.y1];
-  var last = [statshuntersTypes['squareCorners'].data.new.x2, statshuntersTypes['squareCorners'].data.new.y2];
-
-
-  var feature = createFeature(first[0], first[1], last[0], last[1]);
+  const feature = createFeature(square.x1, square.y1, square.x2, square.y2);
   draw('squarePlanner', [feature]);
 }
 
@@ -3978,8 +4000,10 @@ var applyOwnAccount = function ({configured, version}) {
 
   for (const type of ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner']) {
     statshuntersTypes[type].data = [];
-    if (window.routeMap && statshuntersLayers[type] !== undefined) removeLayerFromMap(type);
+    if (window.routeMap) removeLayerFromMap(type, true);
+    delete statshuntersLayers[type];
   }
+  statshuntersTypes.squareCorners.data = undefined;
   statshuntersTypes.badges.achieved = [];
   drawSharedTiles();
   getMeta();
@@ -4098,7 +4122,7 @@ window.addEventListener('message', function (ev) {
       statshuntersTypes[ev.data.key].show = ev.data.value;
       if (ev.data.value) {
         getSquarePlanner();
-      } else {
+      } else if (window.routeMap) {
         removeLayerFromMap('squarePlanner');
       }
       break;
@@ -4283,7 +4307,7 @@ var statshuntersTypes = {
     opacity: 1
   },
   squareCorners: {
-    data: [],
+    data: undefined,
   }
 }
 

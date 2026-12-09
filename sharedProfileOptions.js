@@ -49,12 +49,12 @@ function renderProfileStats(stats, {count, maxSquare} = {}) {
   stats.textContent = `Tiles: ${count ?? '—'}, ${square}`;
 }
 
-async function loadOwnStats() {
+async function loadOwnStats(force = false) {
   const request = ++ownStatsRequest;
   ownStats = undefined;
   ownProfileRow.querySelector('.profile-stats')?.replaceChildren('Loading tiles…');
   try {
-    const stats = await browser.runtime.sendMessage({ownAccount: 'tile-stats'});
+    const stats = await browser.runtime.sendMessage({ownAccount: 'tile-stats', force});
     if (request === ownStatsRequest) ownStats = stats;
   } catch {
     if (request === ownStatsRequest) ownStats = null;
@@ -415,6 +415,7 @@ async function updateSharedView(action, details) {
 }
 
 sharedViewToggle.addEventListener('change', () => updateSharedView('visibility', {enabled: sharedViewToggle.checked}));
+document.getElementById('reload-cache').addEventListener('click', () => loadOwnStats(true));
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.ownAccount && currentView.enabled) loadOwnStats();
 });

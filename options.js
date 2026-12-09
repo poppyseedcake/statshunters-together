@@ -9,9 +9,7 @@ var resizeTypes = ['plusNW', 'minNW', 'squareUp', 'plusNE', 'minNE', 'squareLeft
 
 var timer = false;
 
-var squareCorners = {};
-var minimumTile = 0;
-var maximumTile = 16383; // 2^14 - 1
+var squareCorners;
 
 var defaults = {
   tile: true,
@@ -48,126 +46,20 @@ var updateCluster = function (value) {
   cluster.disabled = !value;
 }
 
-var resizeSquare = function (value) {
-  if (squarePlanner.disabled) {
-    return
-  }
-
-  var data = squareCorners;
-  if (data && data.hasOwnProperty('new')) {
-    x1 = data.new.x1;
-    y1 = data.new.y1;
-    x2 = data.new.x2;
-    y2 = data.new.y2;
-  } else if (data && data.hasOwnProperty('cur')) {
-    x1 = data.cur.x1;
-    y1 = data.cur.y1;
-    x2 = data.cur.x2;
-    y2 = data.cur.y2;
-  } else {
-    return
-  }
-
-  switch (value) {
-    case 'plusNW':
-      if (x1 > minimumTile && y1 > minimumTile) {
-        x1 = x1 - 1;
-        y1 = y1 - 1;
-      }
-      break;
-    case 'minNW':
-      if (x1 < x2 && y1 < y2) {
-        x1 = x1 + 1;
-        y1 = y1 + 1;
-      }
-      break;
-    case 'squareUp':
-      if (y1 > minimumTile) {
-        y1 = y1 - 1;
-        y2 = y2 - 1;
-      }
-      break;
-    case 'plusNE':
-      if (y1 > minimumTile && x2 < maximumTile) {
-        y1 = y1 - 1;
-        x2 = x2 + 1;
-      }
-      break;
-    case 'minNE':
-      if (x1 < x2 && y1 < y2) {
-        y1 = y1 + 1;
-        x2 = x2 - 1;
-      }
-      break;
-    case 'squareLeft':
-      if (x1 > minimumTile) {
-        x1 = x1 - 1;
-        x2 = x2 - 1;
-      }
-      break;
-    case 'squareReset':
-      x1 = data.cur.x1;
-      y1 = data.cur.y1;
-      x2 = data.cur.x2;
-      y2 = data.cur.y2;
-      break;
-    case 'squareRight':
-      if (x2 < maximumTile) {
-        x1 = x1 + 1;
-        x2 = x2 + 1;
-      }
-      break;
-    case 'plusSW':
-      if (x1 > minimumTile && y2 < maximumTile) {
-        x1 = x1 - 1;
-        y2 = y2 + 1;
-      }
-      break;
-    case 'minSW':
-      if (x1 < x2 && y1 < y2) {
-        x1 = x1 + 1;
-        y2 = y2 - 1;
-      }
-      break;
-    case 'squareDown':
-      if (y2 < maximumTile) {
-        y1 = y1 + 1;
-        y2 = y2 + 1;
-      }
-      break;
-    case 'plusSE':
-      if (x2 < maximumTile && y2 < maximumTile) {
-        x2 = x2 + 1;
-        y2 = y2 + 1;
-      }
-      break;
-    case 'minSE':
-      if (x1 < x2 && y1 < y2) {
-        x2 = x2 - 1;
-        y2 = y2 - 1;
-      }
-  }
-  newValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-  document.getElementById('newSquare').textContent = newValue;
-  data['new'] = { "x1": x1, "x2": x2, "y1": y1, "y2": y2 };
-  return data;
-}
-
 /**
  * Show blocks and load types
  */
 var updateTypes = function (configured) {
   document.getElementById('remove-api-code').hidden = !configured;
+  document.getElementById('personal-display').hidden = !configured;
   document.getElementById('api-code-status').textContent = configured ? 'API code saved on this device.' : '';
   if (configured) {
-    document.getElementById('display').style.display = 'block';
     document.getElementById('types').style.display = 'block';
     document.getElementById('date').style.display = 'block';
     document.getElementById('apicontent').style.display = 'none';
     document.getElementById('planner').style.display = 'block';
     loadTypes();
   } else {
-    document.getElementById('display').style.display = 'none';
     document.getElementById('types').style.display = 'none';
     document.getElementById('date').style.display = 'none';
     document.getElementById('apicontent').style.display = 'block';
@@ -351,7 +243,7 @@ var init = function () {
   var disable = document.getElementById('disable');
   disable.onchange = function () {
     disableItems();
-    autoUpdate();
+    browser.storage.sync.set({disable: this.checked});
   }
 
   var item = document.getElementById('version');
@@ -420,7 +312,7 @@ var save = function () {
     data[type] = input.value;
   })
 
-  types.forEach(function (type) {
+  types.filter(type => type !== 'disable').forEach(function (type) {
     var tileInput = document.getElementById(type);
     var checked = tileInput.checked;
     data[type] = checked;
@@ -451,15 +343,11 @@ var addClickHandlerResetColor = function () {
 var addClickHandlerResizer = function () {
   resizeTypes.forEach(function (type) {
     var button = document.getElementById(type);
-    button.addEventListener('click', function () {
-      var data = resizeSquare(type);
-      if (data !== null && data !== undefined) {
-        chrome.tabs.query({}, function (tabs) {
-          tabs.forEach(tab => {
-            chrome.tabs.sendMessage(tab.id, { key: 'squareCorners', value: data });
-          })
-        });
-      }
+    button.addEventListener('click', async function () {
+      if (document.getElementById('squarePlanner').disabled || !squareCorners) return;
+      await browser.runtime.sendMessage({
+        ownAccount: 'resize-square', revision: squareCorners.revision, direction: type,
+      });
     });
   })
 }
@@ -532,41 +420,16 @@ var loadData = function () {
     disableItems();
   });
 
-  chrome.storage.sync.get('squareCorners', function (result) {
-    if (result !== null && result !== undefined) {
-      squareCorners = result.squareCorners || {};
-      updateSquareCorners(squareCorners)
-    }
-  });
+  browser.storage.local.get('ownSquareCorners').then(result => updateSquareCorners(result.ownSquareCorners));
 }
 
-// Listen for storage changes, if we get a new square we want to update
-// the UI. This will happen when we change the filtering and the square
-// changes.
-chrome.storage.onChanged.addListener(function (changes, namespace) {
-  if (namespace === 'sync' && changes.squareCorners) {
-    squareCorners = changes.squareCorners.newValue || {};
-    updateSquareCorners(squareCorners);
-  }
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.ownSquareCorners) updateSquareCorners(changes.ownSquareCorners.newValue);
 });
 
-var updateSquareCorners = function(squareCorners) {
-  document.getElementById('newSquare').textContent = '';
-  document.getElementById('currentSquare').textContent = '';
-  if (squareCorners && squareCorners.hasOwnProperty('new')) {
-    x1 = squareCorners.new.x1;
-    y1 = squareCorners.new.y1;
-    x2 = squareCorners.new.x2;
-    y2 = squareCorners.new.y2;
-    var newValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-    document.getElementById('newSquare').textContent = newValue;
-  }
-  if (squareCorners && squareCorners.hasOwnProperty('cur')) {
-    x1 = squareCorners.cur.x1;
-    y1 = squareCorners.cur.y1;
-    x2 = squareCorners.cur.x2;
-    y2 = squareCorners.cur.y2;
-    var currentValue = (x2 - x1 + 1) + " x " + (y2 - y1 + 1);
-    document.getElementById('currentSquare').textContent = currentValue;
-  }
+function updateSquareCorners(corners) {
+  squareCorners = corners;
+  const size = square => square ? `${square.x2 - square.x1 + 1} x ${square.y2 - square.y1 + 1}` : '';
+  document.getElementById('currentSquare').textContent = size(corners?.cur);
+  document.getElementById('newSquare').textContent = size(corners?.new);
 }

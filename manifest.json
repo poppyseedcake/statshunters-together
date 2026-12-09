@@ -95,7 +95,10 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "sh-together@poppyseedcake.github.io"
+      "id": "sh-together@poppyseedcake.github.io",
+      "data_collection_permissions": {
+        "required": ["authenticationInfo", "locationInfo"]
+      }
     }
   },
   "web_accessible_resources": [
