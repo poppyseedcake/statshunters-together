@@ -17,6 +17,10 @@ Use the color swatch next to a profile to change its map color.
 The extension stores names and share codes locally. The planner gets the
 enabled layers with their colors and coordinates.
 
+**Show friends’ tiles** switches between the original StatsHunters colors
+and the shared view. In the shared view, **You** is the first profile and its
+color applies to all of your visited tiles in individual mode.
+
 **Map mode** offers individual colors, tiles missing for everyone, tiles
 missing for at least one person, and tiles visited by everyone. In individual
 mode, overlapping friends appear as color insets so the personal tile remains

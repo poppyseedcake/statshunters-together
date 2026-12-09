@@ -64,6 +64,7 @@ async function fetchSharedTiles(code) {
 
 const profileColors = ['#1558D6', '#00835A', '#8A3EB4', '#B45D00', '#00798A', '#B92C74'];
 const mapModes = new Set(['individual', 'missing-all', 'missing-any', 'visited-all']);
+const defaultOwnColor = '#C94B0A';
 const sharedProfilesReady = migrateSharedProfiles();
 
 async function migrateSharedProfiles() {
@@ -83,6 +84,10 @@ function summarizeSharedProfiles(profiles, mode) {
   }))};
 }
 
+function sharedViewSettings({sharedViewEnabled, sharedOwnColor}) {
+  return {enabled: sharedViewEnabled !== false, ownColor: sharedOwnColor || defaultOwnColor};
+}
+
 async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
   await sharedProfilesReady;
   if (action === 'mode') {
@@ -90,9 +95,18 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
     await browser.storage.local.set({sharedMapMode: mode});
     return {mode};
   }
+  if (action === 'visibility') {
+    await browser.storage.local.set({sharedViewEnabled: enabled === true});
+    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+  }
+  if (action === 'own-color') {
+    if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
+    await browser.storage.local.set({sharedOwnColor: color});
+    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+  }
   if (action === 'status') {
-    const {sharedProfiles = [], sharedMapMode} = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode']);
-    return summarizeSharedProfiles(sharedProfiles, sharedMapMode);
+    const settings = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode', 'sharedViewEnabled', 'sharedOwnColor']);
+    return {...summarizeSharedProfiles(settings.sharedProfiles ?? [], settings.sharedMapMode), view: sharedViewSettings(settings)};
   }
   if (!['add', 'remove', 'refresh', 'toggle', 'color'].includes(action)) return {error: 'Unknown action.'};
   if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};

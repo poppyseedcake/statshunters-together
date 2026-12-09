@@ -1,6 +1,6 @@
 {
   "name": "SH Together",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Show StatsHunters explorer tiles on supported route planners. Independent fork.",
   "manifest_version": 2,
   "permissions": [

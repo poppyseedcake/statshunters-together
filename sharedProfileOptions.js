@@ -7,6 +7,10 @@ const friendsContent = document.getElementById('friends-content');
 const addFriend = document.getElementById('add-friend');
 const addFriendToggle = document.getElementById('add-friend-toggle');
 const mapMode = document.getElementById('map-mode');
+const sharedViewToggle = document.getElementById('shared-view-toggle');
+const sharedViewControls = document.getElementById('shared-view-controls');
+const ownProfileRow = document.getElementById('own-profile-row');
+const ownColor = document.getElementById('own-color');
 const modeHints = {
   individual: 'Inset colors show where profiles overlap.',
   'missing-all': 'Amber: no selected profile has visited these tiles.',
@@ -14,7 +18,14 @@ const modeHints = {
   'visited-all': 'Green: every selected profile has visited these tiles.',
 };
 let currentMode = 'individual';
+let currentView = {enabled: false, ownColor: ownColor.value};
 let profiles = [];
+
+function renderSharedView() {
+  sharedViewToggle.checked = currentView.enabled;
+  sharedViewControls.hidden = !currentView.enabled;
+  ownColor.value = currentView.ownColor;
+}
 
 function renderMapMode() {
   for (const option of mapMode.elements) option.checked = option.value === currentMode;
@@ -29,7 +40,7 @@ function showSharedStatus(message, isError = false) {
 }
 
 function renderSharedProfiles() {
-  sharedList.replaceChildren(...profiles.map(profile => {
+  sharedList.replaceChildren(ownProfileRow, ...profiles.map(profile => {
     const row = document.createElement('li');
     const label = document.createElement('label');
     label.className = 'profile-label';
@@ -75,7 +86,8 @@ function renderRouteSummary(summary) {
   section.hidden = !summary;
   if (!summary) return;
   document.getElementById('route-total').textContent = `${summary.total.toLocaleString()} tiles crossed`;
-  const names = new Map(profiles.filter(profile => profile.enabled).map(profile => [profile.id, profile.name]));
+  const visibleProfiles = currentView.enabled ? profiles.filter(profile => profile.enabled) : [];
+  const names = new Map(visibleProfiles.map(profile => [profile.id, profile.name]));
   const results = [{name: 'You', count: summary.own}, ...summary.profiles.filter(item => names.has(item.id)).map(item => ({
     name: names.get(item.id), count: item.count,
   }))];
@@ -98,7 +110,7 @@ async function loadRouteSummary() {
 }
 
 async function runSharedAction(action, details = {}) {
-  const controls = [...friendsContent.querySelectorAll('input:not([name="map-mode"])')];
+  const controls = [...friendsContent.querySelectorAll('input:not([name="map-mode"], #shared-view-toggle, #own-color)')];
   const focused = document.activeElement?.id;
   controls.forEach(control => { control.disabled = true; });
   if (action === 'add' || action === 'refresh') showSharedStatus('Loading shared tiles…');
@@ -116,7 +128,9 @@ async function runSharedAction(action, details = {}) {
     profiles = result.profiles;
     if (action === 'status') {
       currentMode = result.mode;
+      currentView = result.view;
       renderMapMode();
+      renderSharedView();
     }
     renderSharedProfiles();
     showSharedStatus('');
@@ -124,7 +138,7 @@ async function runSharedAction(action, details = {}) {
     showSharedStatus('Could not access the shared profiles. Try again.', true);
   } finally {
     controls.forEach(control => { control.disabled = false; });
-    if (action === 'status') mapMode.disabled = false;
+    if (action === 'status') mapMode.disabled = sharedViewToggle.disabled = false;
     if (focused && action !== 'status') {
       const target = action === 'add' && !addFriend.open ? addFriendToggle : document.getElementById(focused);
       (target || addFriendToggle).focus();
@@ -155,4 +169,27 @@ mapMode.addEventListener('change', async event => {
     mapMode.querySelector(':checked')?.focus();
   }
 });
+
+async function updateSharedView(action, details) {
+  sharedViewToggle.disabled = ownColor.disabled = true;
+  try {
+    const result = await browser.runtime.sendMessage({sharedProfile: action, ...details});
+    if (result.error) {
+      showSharedStatus(result.error, true);
+    } else {
+      currentView = result.view;
+      showSharedStatus('');
+    }
+  } catch {
+    showSharedStatus('Could not update the shared view. Try again.', true);
+  } finally {
+    renderSharedView();
+    sharedViewToggle.disabled = ownColor.disabled = false;
+    if (action === 'visibility') sharedViewToggle.focus();
+    loadRouteSummary();
+  }
+}
+
+sharedViewToggle.addEventListener('change', () => updateSharedView('visibility', {enabled: sharedViewToggle.checked}));
+ownColor.addEventListener('change', () => updateSharedView('own-color', {color: ownColor.value}));
 runSharedAction('status');

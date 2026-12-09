@@ -65,6 +65,10 @@ window.addEventListener('message', async event => {
   }
 });
 
+function publishSharedView({sharedViewEnabled, sharedOwnColor}) {
+  sendData('sharedView', {enabled: sharedViewEnabled !== false, ownColor: sharedOwnColor});
+}
+
 function publishSharedProfiles(profiles) {
   sendData('sharedProfiles', profiles.filter(profile => profile.enabled).map(({id, color, tiles}) => ({id, color, tiles})));
 }
@@ -97,6 +101,9 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
 browser.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') {
+    if (changes.sharedViewEnabled || changes.sharedOwnColor) {
+      publishSharedView(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']));
+    }
     if (changes.sharedMapMode) sendData('sharedMapMode', changes.sharedMapMode.newValue || 'individual');
     if (changes.sharedProfiles) publishSharedProfiles(changes.sharedProfiles.newValue ?? []);
     if (changes.ownAccount) publishOwnAccount(await browser.runtime.sendMessage({type: 'ownAccountReady'}));
@@ -115,16 +122,18 @@ const overlay = document.createElement('script');
 overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
 overlay.onload = async () => {
   overlay.remove();
-  const [settings, account, {sharedProfiles = [], sharedMapMode = 'individual'}] = await Promise.all([
+  const [settings, account, sharedSettings] = await Promise.all([
     browser.storage.sync.get(null),
     browser.runtime.sendMessage({type: 'ownAccountReady'}),
-    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode'])),
+    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode', 'sharedViewEnabled', 'sharedOwnColor'])),
   ]);
+  const {sharedProfiles = [], sharedMapMode = 'individual'} = sharedSettings;
   if (!account.configured && sharedProfiles.length === 0) {
     alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
   }
   for (const key of settingKeys) sendData(key, settings[key]);
   sendFilters(settings);
+  publishSharedView(sharedSettings);
   sendData('sharedMapMode', sharedMapMode);
   publishSharedProfiles(sharedProfiles);
   publishOwnAccount(account);

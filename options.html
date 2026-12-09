@@ -124,8 +124,21 @@
       }
 
       .main .block > summary.header {
-        text-align: left;
-        padding-inline: 8px;
+        display: block;
+        text-align: center;
+        font-family: inherit;
+        list-style: none;
+      }
+
+      .main .block > summary.header::marker {
+        content: '';
+      }
+
+      .shared-view-toggle {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-weight: bold;
       }
 
       #friends-section:not([open]) > .content,
@@ -529,26 +542,36 @@
         <details class="block" id="friends-section" open>
           <summary class="header" id="shared-heading">Friends’ tiles</summary>
           <div class="content" id="friends-content">
-            <ul id="shared-list" aria-label="Saved friends"></ul>
+            <label class="shared-view-toggle"><input type="checkbox" id="shared-view-toggle" disabled /> Show friends’ tiles</label>
             <p id="shared-status" role="status" hidden></p>
-            <details id="add-friend">
-              <summary id="add-friend-toggle">Add friend</summary>
-              <form id="shared-profile" aria-labelledby="add-friend-toggle">
-                <label for="shared-name">Name (optional)</label>
-                <input id="shared-name" type="text" maxlength="40" />
-                <label for="shared-link">StatsHunters share link</label>
-                <input id="shared-link" type="url" placeholder="https://statshunters.com/share/…" required />
-                <input type="submit" id="shared-save" value="Add" />
-              </form>
-            </details>
-            <fieldset id="map-mode" aria-describedby="map-mode-hint" disabled>
-              <legend>Map mode</legend>
-              <label><input type="radio" name="map-mode" value="individual" checked /> Individual colors</label>
-              <label><input type="radio" name="map-mode" value="missing-all" /> Missing for everyone</label>
-              <label><input type="radio" name="map-mode" value="missing-any" /> Missing for at least one person</label>
-              <label><input type="radio" name="map-mode" value="visited-all" /> Visited by everyone</label>
-            </fieldset>
-            <p id="map-mode-hint"></p>
+            <div id="shared-view-controls" hidden>
+              <ul id="shared-list" aria-label="Tile profiles">
+                <li id="own-profile-row">
+                  <div class="profile-row">
+                    <span class="profile-label">You</span>
+                    <input type="color" id="own-color" class="profile-color" aria-label="Your map color" title="Your map color" />
+                  </div>
+                </li>
+              </ul>
+              <details id="add-friend">
+                <summary id="add-friend-toggle">Add friend</summary>
+                <form id="shared-profile" aria-labelledby="add-friend-toggle">
+                  <label for="shared-name">Name (optional)</label>
+                  <input id="shared-name" type="text" maxlength="40" />
+                  <label for="shared-link">StatsHunters share link</label>
+                  <input id="shared-link" type="url" placeholder="https://statshunters.com/share/…" required />
+                  <input type="submit" id="shared-save" value="Add" />
+                </form>
+              </details>
+              <fieldset id="map-mode" aria-describedby="map-mode-hint" disabled>
+                <legend>Map mode</legend>
+                <label><input type="radio" name="map-mode" value="individual" checked /> Individual colors</label>
+                <label><input type="radio" name="map-mode" value="missing-all" /> Missing for everyone</label>
+                <label><input type="radio" name="map-mode" value="missing-any" /> Missing for at least one person</label>
+                <label><input type="radio" name="map-mode" value="visited-all" /> Visited by everyone</label>
+              </fieldset>
+              <p id="map-mode-hint"></p>
+            </div>
           </div>
         </details>
         <details class="block" id="route-summary" hidden open>

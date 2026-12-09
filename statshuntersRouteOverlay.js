@@ -1029,7 +1029,7 @@ var tilesToOutlineGeoJSON = function (tiles) {
 * Draw grid
 */
 var drawGrid = function () {
-  if (sharedMapMode === 'missing-all' || sharedMapMode === 'missing-any') {
+  if (sharedViewEnabled && (sharedMapMode === 'missing-all' || sharedMapMode === 'missing-any')) {
     clearTimeout(comparisonTimer);
     comparisonTimer = setTimeout(drawComparisonTiles, 100);
   }
@@ -1737,7 +1737,7 @@ var draw = function (layer, features) {
     return;
   }
 
-  if ((sharedMapMode !== 'individual' && personalTileLayers.has(layer)) ||
+  if ((sharedViewEnabled && personalTileLayers.has(layer)) ||
       statshuntersDisable || statshuntersHiddenByPage || !statshuntersTypes[layer].show || (layer == 'cluster' && !statshuntersTypes['maxCluster'].show)) {
     removeLayerFromMap(layer);
     return;
@@ -1777,7 +1777,7 @@ var getBelow = function (type) {
 * Draw a certain type to the map
 */
 var drawType = function (type) {
-  if (statshuntersHiddenByPage || (sharedMapMode !== 'individual' && personalTileLayers.has(type))) {
+  if (statshuntersHiddenByPage || (sharedViewEnabled && personalTileLayers.has(type))) {
     removeLayerFromMap(type);
     return;
   }
@@ -1907,16 +1907,19 @@ function isSharedLayer(type) {
 
 var sharedLayerIds = [];
 var sharedMapMode = 'individual';
+var sharedViewEnabled = true;
+var sharedOwnColor = '#C94B0A';
 var comparisonTimer;
 const personalTileLayers = new Set(['tile', 'maxCluster', 'cluster', 'square']);
 const comparisonLayer = 'sharedTile-comparison';
+const ownSharedLayer = 'sharedTile-own';
 const comparisonColors = {'missing-all': '#945400', 'missing-any': '#A92C72', 'visited-all': '#02724D'};
 const tileKey = ([x, y]) => `${x}-${y}`;
 
 function applySharedMapMode(mode) {
   if (mode !== 'individual' && !Object.hasOwn(comparisonColors, mode)) return;
   sharedMapMode = mode;
-  if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (!sharedViewEnabled || !statshuntersMapLoaded || !window.routeMap) return;
   if (mode === 'individual') {
     hideSharedLayer(comparisonLayer);
     drawAllWait();
@@ -1954,18 +1957,25 @@ function setSharedProfiles(profiles) {
 
 function drawSharedTiles() {
   if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (!sharedViewEnabled || statshuntersDisable || statshuntersHiddenByPage) {
+    for (const id of [...sharedLayerIds, ownSharedLayer, comparisonLayer]) hideSharedLayer(id);
+    return;
+  }
   if (sharedMapMode !== 'individual') {
-    for (const id of sharedLayerIds) hideSharedLayer(id);
+    for (const id of [...sharedLayerIds, ownSharedLayer]) hideSharedLayer(id);
     drawComparisonTiles();
     return;
   }
   hideSharedLayer(comparisonLayer);
-  if (statshuntersDisable || statshuntersHiddenByPage) {
-    for (const id of sharedLayerIds) hideSharedLayer(id);
-    return;
+  const own = statshuntersTilesLoaded ? selectedOwnTiles() ?? [] : [];
+  if (own.length > 0) {
+    statshuntersTypes[ownSharedLayer] = {color: sharedOwnColor, show: true, below: sharedLayerIds, zindex: 13, opacity: 0.4};
+    const features = statshuntersShowTilesAsOutline ? tilesToOutlineGeoJSON(own) || [] : createFeatures(own);
+    draw(ownSharedLayer, features);
+  } else {
+    hideSharedLayer(ownSharedLayer);
   }
-
-  const ownTiles = new Set((selectedOwnTiles() ?? []).map(tileKey));
+  const ownTiles = new Set(own.map(tileKey));
   const sharedByTile = new Map();
   for (const id of sharedLayerIds) {
     for (const tile of statshuntersTypes[id].data) {
@@ -2016,7 +2026,7 @@ function hideSharedLayer(layer) {
 
 function drawComparisonTiles() {
   if (!statshuntersMapLoaded || !window.routeMap) return;
-  if (statshuntersDisable || statshuntersHiddenByPage || !comparisonColors[sharedMapMode]) {
+  if (!sharedViewEnabled || statshuntersDisable || statshuntersHiddenByPage || !comparisonColors[sharedMapMode]) {
     hideSharedLayer(comparisonLayer);
     return;
   }
@@ -2094,7 +2104,7 @@ function summarizeRoute() {
   return {
     total: routeTileKeys.size,
     own: ownAccountConfigured && statshuntersTilesLoaded ? countNew(statshuntersTypes.tile.data) : null,
-    profiles: sharedLayerIds.map(layer => ({id: layer.slice('sharedTile-'.length), count: countNew(statshuntersTypes[layer].data)})),
+    profiles: (sharedViewEnabled ? sharedLayerIds : []).map(layer => ({id: layer.slice('sharedTile-'.length), count: countNew(statshuntersTypes[layer].data)})),
   };
 }
 
@@ -2690,7 +2700,7 @@ var redrawMapyWasmFillCanvas = function () {
 
   var project = getMapyWasmProject(rect);
 
-  const order = [...mapyWasmFillTypeOrder.slice(0, -1), ...sharedLayerIds, comparisonLayer, 'badges'];
+  const order = [...mapyWasmFillTypeOrder.slice(0, -1), ownSharedLayer, ...sharedLayerIds, comparisonLayer, 'badges'];
   order.forEach(function (type) {
     var data = mapyWasmFillData[type];
     var typeOpts = statshuntersTypes[type];
@@ -3930,6 +3940,7 @@ var applyOwnAccount = function ({configured, version}) {
     if (window.routeMap && statshuntersLayers[type] !== undefined) removeLayerFromMap(type);
   }
   statshuntersTypes.badges.achieved = [];
+  drawSharedTiles();
   getMeta();
   initColors();
 };
@@ -3941,6 +3952,11 @@ window.addEventListener('message', function (ev) {
   }
 
   switch (ev.data.key) {
+    case 'sharedView':
+      sharedViewEnabled = ev.data.value.enabled;
+      sharedOwnColor = ev.data.value.ownColor ?? '#C94B0A';
+      if (statshuntersMapLoaded && window.routeMap) drawAllWait();
+      break;
     case 'sharedMapMode':
       applySharedMapMode(ev.data.value);
       break;
