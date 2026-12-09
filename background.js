@@ -5,12 +5,13 @@ let ownAccountUpdate = migrateOwnAccount();
 browser.runtime.onMessage.addListener((message, sender) => {
   const fromPopup = sender.url === browser.runtime.getURL('options.html');
   if (fromPopup && message.sharedProfile) {
-    return updateSharedProfile(message.sharedProfile, message.link);
+    return updateSharedProfile(message.sharedProfile, message);
   }
   if (fromPopup && message.ownAccount === 'status') return ownAccountStatus();
   if (fromPopup && message.ownAccount === 'save') return saveOwnAccount(message.code);
   if (fromPopup && message.ownAccount === 'remove') return saveOwnAccount('');
   if (fromPopup && message.ownAccount === 'types') return fetchOwnData('user/types');
+  if (message.type === 'sharedProfilesReady') return sharedProfilesReady;
   if (message.type === 'ownAccountReady') return ownAccountStatus();
   if (message.from === 'statshunters' && ownEndpoints.has(message.endpoint)) {
     return fetchOwnData(message.endpoint, message.data);

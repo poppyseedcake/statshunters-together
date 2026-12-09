@@ -82,7 +82,7 @@ var initColors = function () {
 
 // check if the layer has a path
 var checkLayerForNewTilesKomoot = function (e) {
-  if (e.dataType !== 'source' || e.sourceId == 'square' || e.sourceId == 'tile' || e.sourceId == 'sharedTile' || e.sourceId == 'newTile' || e.sourceId == 'maxCluster') {
+  if (e.dataType !== 'source' || e.sourceId == 'square' || e.sourceId == 'tile' || isSharedLayer(e.sourceId) || e.sourceId == 'newTile' || e.sourceId == 'maxCluster') {
     return;
   }
   if (e.dataType == 'source' && e.sourceId.match(/^komoot_tour/)) {
@@ -1029,6 +1029,10 @@ var tilesToOutlineGeoJSON = function (tiles) {
 * Draw grid
 */
 var drawGrid = function () {
+  if (sharedViewEnabled && (sharedMapMode === 'missing-all' || sharedMapMode === 'missing-any')) {
+    clearTimeout(comparisonTimer);
+    comparisonTimer = setTimeout(drawComparisonTiles, 100);
+  }
   if (!statshuntersTilesLoaded) {
     return;
   }
@@ -1597,7 +1601,7 @@ var removeLayerFromMapbox = function (type) {
 * Remove layer from Leaflet map
 */
 var removeLayerFromLeaflet = function (type) {
-  if (type in statshuntersLayers) {
+  if (statshuntersLayers[type]) {
     window.routeMap.removeLayer(statshuntersLayers[type]);
   }
 }
@@ -1637,11 +1641,8 @@ var calcTile = function (item) {
   return { x: x, y: y };
 }
 
-/**
-* Get grid lines
-*/
-var getGridLines = function () {
-  var tileCoords = [];
+// Normalize viewport bounds across the supported map engines.
+function getViewportCorners() {
   if (window.routeType == 'mapy') {
     var bounds = window.routeMap.getViewport();
     var nw = { lat: bounds.rty, lng: bounds.lbx };
@@ -1666,6 +1667,12 @@ var getGridLines = function () {
     var nw = bounds.getNorthWest();
     var se = bounds.getSouthEast();
   }
+  return {nw, se};
+}
+
+var getGridLines = function () {
+  var tileCoords = [];
+  var {nw, se} = getViewportCorners();
   var nwt = calcTile(nw)
   var set = calcTile(se)
 
@@ -1726,11 +1733,12 @@ var decode = function (encoded) {
 * Draw features on a layer
 */
 var draw = function (layer, features) {
-  if (!statshuntersTilesLoaded && layer !== 'sharedTile') {
+  if (!statshuntersTilesLoaded && !isSharedLayer(layer)) {
     return;
   }
 
-  if (statshuntersDisable || statshuntersHiddenByPage || !statshuntersTypes[layer].show || (layer == 'cluster' && !statshuntersTypes['maxCluster'].show)) {
+  if ((sharedViewEnabled && personalTileLayers.has(layer)) ||
+      statshuntersDisable || statshuntersHiddenByPage || !statshuntersTypes[layer].show || (layer == 'cluster' && !statshuntersTypes['maxCluster'].show)) {
     removeLayerFromMap(layer);
     return;
   }
@@ -1769,8 +1777,7 @@ var getBelow = function (type) {
 * Draw a certain type to the map
 */
 var drawType = function (type) {
-  // hidden on Trailmap: skip building the features
-  if (statshuntersHiddenByPage) {
+  if (statshuntersHiddenByPage || (sharedViewEnabled && personalTileLayers.has(type))) {
     removeLayerFromMap(type);
     return;
   }
@@ -1894,17 +1901,275 @@ var drawAllWait = function () {
   bringPathLayerToFront();
 }
 
-var drawSharedTiles = function () {
-  if (!statshuntersMapLoaded || !window.routeMap) return;
-  var layer = statshuntersTypes.sharedTile;
-  if (statshuntersDisable || statshuntersHiddenByPage || !layer.show) {
-    if (statshuntersLayers.sharedTile) removeLayerFromMap('sharedTile');
+function isSharedLayer(type) {
+  return typeof type === 'string' && type.startsWith('sharedTile-');
+}
+
+var sharedLayerIds = [];
+var sharedMapMode = 'individual';
+var sharedViewEnabled = true;
+var sharedOwnColor = '#C94B0A';
+var comparisonTimer;
+const personalTileLayers = new Set(['tile', 'maxCluster', 'cluster', 'square']);
+const comparisonLayer = 'sharedTile-comparison';
+const ownSharedLayer = 'sharedTile-own';
+const comparisonColors = {'missing-all': '#945400', 'missing-any': '#A92C72', 'visited-all': '#02724D'};
+const tileKey = ([x, y]) => `${x}-${y}`;
+
+function applySharedMapMode(mode) {
+  if (mode !== 'individual' && !Object.hasOwn(comparisonColors, mode)) return;
+  sharedMapMode = mode;
+  if (!sharedViewEnabled || !statshuntersMapLoaded || !window.routeMap) return;
+  if (mode === 'individual') {
+    hideSharedLayer(comparisonLayer);
+    drawAllWait();
     return;
   }
-  var features = statshuntersShowTilesAsOutline
-    ? tilesToOutlineGeoJSON(layer.data) || []
-    : createFeatures(layer.data);
-  draw('sharedTile', features);
+  for (const layer of personalTileLayers) removeLayerFromMap(layer);
+  drawSharedTiles();
+  bringPathLayerToFront();
+}
+
+function selectedOwnTiles() {
+  return ownAccountConfigured && statshuntersTypes.tile.show ? statshuntersTypes.tile.data : null;
+}
+
+function setSharedProfiles(profiles) {
+  const nextLayers = profiles.map(profile => `sharedTile-${profile.id}`);
+  for (const layer of sharedLayerIds) {
+    if (!nextLayers.includes(layer)) {
+      if (window.routeMap) {
+        removeLayerFromMap(layer);
+        const map = window.routeMap;
+        if (map.getSource?.(layer) && !map.getLayer(layer)) map.removeSource(layer);
+      }
+      delete statshuntersLayers[layer];
+      delete statshuntersTypes[layer];
+    }
+  }
+  profiles.forEach(({color, tiles}, index) => {
+    statshuntersTypes[nextLayers[index]] = {color, data: tiles, show: tiles.length > 0, below: [], zindex: 13, opacity: 0.3};
+  });
+  sharedLayerIds = nextLayers;
+  drawSharedTiles();
+  bringPathLayerToFront();
+}
+
+function drawSharedTiles() {
+  if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (!sharedViewEnabled || statshuntersDisable || statshuntersHiddenByPage) {
+    for (const id of [...sharedLayerIds, ownSharedLayer, comparisonLayer]) hideSharedLayer(id);
+    return;
+  }
+  if (sharedMapMode !== 'individual') {
+    for (const id of [...sharedLayerIds, ownSharedLayer]) hideSharedLayer(id);
+    drawComparisonTiles();
+    return;
+  }
+  hideSharedLayer(comparisonLayer);
+  const own = statshuntersTilesLoaded ? selectedOwnTiles() ?? [] : [];
+  if (own.length > 0) {
+    statshuntersTypes[ownSharedLayer] = {color: sharedOwnColor, show: true, below: sharedLayerIds, zindex: 13, opacity: 0.4};
+    const features = statshuntersShowTilesAsOutline ? tilesToOutlineGeoJSON(own) || [] : createFeatures(own);
+    draw(ownSharedLayer, features);
+  } else {
+    hideSharedLayer(ownSharedLayer);
+  }
+  const ownTiles = new Set(own.map(tileKey));
+  const sharedByTile = new Map();
+  for (const id of sharedLayerIds) {
+    for (const tile of statshuntersTypes[id].data) {
+      const key = tileKey(tile);
+      if (!sharedByTile.has(key)) sharedByTile.set(key, []);
+      sharedByTile.get(key).push(id);
+    }
+  }
+  for (const id of sharedLayerIds) {
+    const layer = statshuntersTypes[id];
+    if (!layer.show) {
+      hideSharedLayer(id);
+      continue;
+    }
+    const fullTiles = [];
+    const insets = [];
+    for (const tile of layer.data) {
+      const key = tileKey(tile);
+      const matching = sharedByTile.get(key);
+      if (matching.length === 1 && !ownTiles.has(key)) {
+        fullTiles.push(tile);
+      } else {
+        insets.push(sharedTileInset(tile, matching.indexOf(id), matching.length));
+      }
+    }
+    const polygons = statshuntersShowTilesAsOutline
+      ? tilesToOutlineGeoJSON(fullTiles) || []
+      : createFeatures(fullTiles);
+    draw(id, polygons.concat(insets));
+  }
+}
+
+// Draw an inset for each friend when their tile overlaps another profile.
+// This leaves the personal tile and neighboring friend colors visible.
+function sharedTileInset([x, y], index, count) {
+  const width = 0.72 / count;
+  const west = tile2long(x + 0.14 + index * width, 14);
+  const east = tile2long(x + 0.14 + (index + 0.82) * width, 14);
+  const north = tile2lat(y + 0.24, 14);
+  const south = tile2lat(y + 0.76, 14);
+  return {type: 'Feature', geometry: {type: 'Polygon', coordinates: [[[west, south], [east, south], [east, north], [west, north], [west, south]]]}};
+}
+
+function hideSharedLayer(layer) {
+  removeLayerFromMap(layer);
+  delete statshuntersLayers[layer];
+}
+
+function drawComparisonTiles() {
+  if (!statshuntersMapLoaded || !window.routeMap) return;
+  if (!sharedViewEnabled || statshuntersDisable || statshuntersHiddenByPage || !comparisonColors[sharedMapMode]) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  const own = selectedOwnTiles();
+  const isVisitedMode = sharedMapMode === 'visited-all';
+  const visible = isVisitedMode ? null : comparisonViewport();
+  if ((!isVisitedMode && !visible) || (own === null ? sharedLayerIds.length === 0 : !statshuntersTilesLoaded)) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  const sets = sharedLayerIds.map(id => new Set(statshuntersTypes[id].data.map(tileKey)));
+  if (own !== null) sets.push(new Set(own.map(tileKey)));
+  let tiles;
+  if (isVisitedMode) {
+    const smallest = sets.reduce((a, b) => a.size <= b.size ? a : b);
+    tiles = [...smallest].filter(key => sets.every(set => set.has(key))).map(key => key.split('-').map(Number));
+  } else {
+    tiles = selectComparisonTiles(visible, sets, sharedMapMode);
+  }
+  if (tiles.length === 0) {
+    hideSharedLayer(comparisonLayer);
+    return;
+  }
+  statshuntersTypes[comparisonLayer] = {color: comparisonColors[sharedMapMode], show: true, below: [], zindex: 13, opacity: 0.4};
+  draw(comparisonLayer, createFeatures(tiles));
+}
+
+function comparisonViewport() {
+  let corners;
+  try {
+    corners = getViewportCorners();
+  } catch {
+    return null;
+  }
+  const {nw, se} = corners;
+  if (![nw.lat, nw.lng, se.lat, se.lng].every(Number.isFinite)) return null;
+  const minX = long2tile(nw.lng, 14);
+  const maxX = long2tile(se.lng < nw.lng ? se.lng + 360 : se.lng, 14);
+  const clampLatitude = lat => Math.min(85.051128, Math.max(-85.051128, lat));
+  const minY = lat2tile(clampLatitude(nw.lat), 14);
+  const maxY = lat2tile(clampLatitude(se.lat), 14);
+  const tileCount = (maxX - minX + 1) * (maxY - minY + 1);
+  return tileCount > 0 && tileCount <= 4096 ? {minX, maxX, minY, maxY} : null;
+}
+
+function selectComparisonTiles({minX, maxX, minY, maxY}, sets, mode) {
+  const tiles = [];
+  for (let x = minX; x <= maxX; x++) {
+    const wrappedX = ((x % 16384) + 16384) % 16384;
+    for (let y = minY; y <= maxY; y++) {
+      const key = tileKey([wrappedX, y]);
+      const visited = sets.filter(set => set.has(key)).length;
+      if (mode === 'missing-all' ? visited === 0 : visited < sets.length) tiles.push([x, y]);
+    }
+  }
+  return tiles;
+}
+
+function summarizeRoute() {
+  let routeTileKeys;
+  try {
+    routeTileKeys = collectRouteTiles();
+  } catch {
+    return null;
+  }
+  if (routeTileKeys.size === 0) return null;
+  const countNew = tiles => {
+    const visited = new Set(tiles.map(([x, y]) => `${x}-${y}`));
+    let count = 0;
+    for (const tile of routeTileKeys) {
+      if (!visited.has(tile)) count++;
+    }
+    return count;
+  };
+  return {
+    total: routeTileKeys.size,
+    own: ownAccountConfigured && statshuntersTilesLoaded ? countNew(statshuntersTypes.tile.data) : null,
+    profiles: (sharedViewEnabled ? sharedLayerIds : []).map(layer => ({id: layer.slice('sharedTile-'.length), count: countNew(statshuntersTypes[layer].data)})),
+  };
+}
+
+function collectRouteTiles() {
+  if (!window.routeMap) return new Set();
+  let tiles = new Set();
+  switch (window.routeType) {
+    case 'brouter':
+      tiles = getNewTilesForBrouter();
+      break;
+    case 'locusmap':
+      tiles = getNewTilesForLocus();
+      break;
+    case 'cycle':
+    case 'outdooractive':
+    case 'garmin':
+    case 'dynamic':
+    case 'mapaturystyczna':
+    case 'openrunner':
+    case 'plotaroute':
+      tiles = getNewTilesForLeaflet();
+      break;
+    case 'mapy':
+      tiles = getNewTilesMapy();
+      break;
+    case 'mapy-wasm':
+      tiles = getNewTilesMapyWasm();
+      break;
+    case 'alltrails':
+      tiles = getNewTilesAlltrails();
+      break;
+    case 'gpxstudio':
+      tiles = getNewTilesGpxStudio();
+      break;
+    case 'gaiagps':
+      tiles = getNewTilesGaiagps();
+      break;
+    case 'hammerhead':
+      tiles = getNewTilesHammerhead();
+      break;
+    case 'veloplanner':
+      tiles = getNewTilesVeloplanner();
+      break;
+    case 'komoot':
+      tiles = getNewTilesKomoot();
+      break;
+    case 'strava':
+      tiles = getNewTilesStrava();
+      break;
+    case 'ridewithgps':
+      tiles = getNewTilesRWGPS();
+      break;
+    case 'trailmap':
+      tiles = getNewTilesTrailmap();
+      break;
+    case 'judise':
+    case 'applepicycle':
+    case 'geovelo':
+      tiles = getNewTilesHookSite(hookSites[window.routeType]);
+      break;
+    default: {
+      break;
+    }
+  }
+  return tiles;
 }
 
 /**
@@ -1923,14 +2188,9 @@ var getNewTilesWait = function () {
     return;
   }
 
-  if (!statshuntersTypes['newTile'].show) {
-    shDebug('Hide new tile')
+  if (!statshuntersTypes.newTile.show) {
     drawType('newTile');
-    switch (window.routeType) {
-      case 'brouter':
-        bringPathLayerToFront();
-        break;
-    }
+    if (window.routeType === 'brouter') bringPathLayerToFront();
     return;
   }
 
@@ -1940,65 +2200,7 @@ var getNewTilesWait = function () {
       return;
     }
 
-    let tiles = new Set();
-    switch (window.routeType) {
-      case 'brouter':
-        tiles = getNewTilesForBrouter();
-        break;
-      case 'locusmap':
-        tiles = getNewTilesForLocus();
-        break;
-      case 'cycle':
-      case 'outdooractive':
-      case 'garmin':
-      case 'dynamic':
-      case 'mapaturystyczna':
-      case 'openrunner':
-      case 'plotaroute':
-        tiles = getNewTilesForLeaflet();
-        break;
-      case 'mapy':
-        tiles = getNewTilesMapy();
-        break;
-      case 'mapy-wasm':
-        tiles = getNewTilesMapyWasm();
-        break;
-      case 'alltrails':
-        tiles = getNewTilesAlltrails();
-        break;
-      case 'gpxstudio':
-        tiles = getNewTilesGpxStudio();
-        break;
-      case 'gaiagps':
-        tiles = getNewTilesGaiagps();
-        break;
-      case 'hammerhead':
-        tiles = getNewTilesHammerhead();
-        break;
-      case 'veloplanner':
-        tiles = getNewTilesVeloplanner();
-        break;
-      case 'komoot':
-        tiles = getNewTilesKomoot();
-        break;
-      case 'strava':
-        tiles = getNewTilesStrava();
-        break;
-      case 'ridewithgps':
-        tiles = getNewTilesRWGPS();
-        break;
-      case 'trailmap':
-        tiles = getNewTilesTrailmap();
-        break;
-      case 'judise':
-      case 'applepicycle':
-      case 'geovelo':
-        tiles = getNewTilesHookSite(hookSites[window.routeType]);
-        break;
-      default: {
-        break;
-      }
-    }
+    const tiles = collectRouteTiles();
 
     let data = [];
     tiles.forEach(tile => {
@@ -2227,7 +2429,7 @@ var mapyWasmBridge = null;
 var mapyWasmWaitAttempts = 0;
 var mapyWasmGeometries = {};
 var mapyWasmFillData = {};
-var mapyWasmFillTypeOrder = ['routeTile', 'newTile', 'tile', 'cluster', 'maxCluster', 'square', 'sharedTile', 'badges'];
+var mapyWasmFillTypeOrder = ['routeTile', 'newTile', 'tile', 'cluster', 'maxCluster', 'square', 'badges'];
 var MAPY_WASM_LINE_TYPES = { grid: true, activities: true, squarePlanner: true };
 
 var mapyWasmCanvas = null;
@@ -2498,7 +2700,8 @@ var redrawMapyWasmFillCanvas = function () {
 
   var project = getMapyWasmProject(rect);
 
-  mapyWasmFillTypeOrder.forEach(function (type) {
+  const order = [...mapyWasmFillTypeOrder.slice(0, -1), ownSharedLayer, ...sharedLayerIds, comparisonLayer, 'badges'];
+  order.forEach(function (type) {
     var data = mapyWasmFillData[type];
     var typeOpts = statshuntersTypes[type];
     if (!data || !typeOpts) return;
@@ -3737,6 +3940,7 @@ var applyOwnAccount = function ({configured, version}) {
     if (window.routeMap && statshuntersLayers[type] !== undefined) removeLayerFromMap(type);
   }
   statshuntersTypes.badges.achieved = [];
+  drawSharedTiles();
   getMeta();
   initColors();
 };
@@ -3748,10 +3952,19 @@ window.addEventListener('message', function (ev) {
   }
 
   switch (ev.data.key) {
-    case 'sharedTiles':
-      statshuntersTypes.sharedTile.data = ev.data.value;
-      statshuntersTypes.sharedTile.show = ev.data.value.length > 0;
-      drawSharedTiles();
+    case 'sharedView':
+      sharedViewEnabled = ev.data.value.enabled;
+      sharedOwnColor = ev.data.value.ownColor ?? '#C94B0A';
+      if (statshuntersMapLoaded && window.routeMap) drawAllWait();
+      break;
+    case 'sharedMapMode':
+      applySharedMapMode(ev.data.value);
+      break;
+    case 'sharedProfiles':
+      setSharedProfiles(ev.data.value);
+      break;
+    case 'routeSummaryRequest':
+      window.postMessage({from: 'statshunters', type: 'routeSummary', requestId: ev.data.value, summary: summarizeRoute()}, '*');
       break;
     case 'data':
       window.callbacks[ev.data.value.endpoint]?.(ev.data.value.data);
@@ -3810,6 +4023,7 @@ window.addEventListener('message', function (ev) {
     case 'routeTile':
     case 'newTile':
       statshuntersTypes[ev.data.key].show = ev.data.value;
+      if (ev.data.key === 'newTile') getNewTiles();
       drawAll();
       break;
     case 'grid':
@@ -3973,14 +4187,6 @@ var statshuntersTypes = {
   tile: {
     color: '#FF0000',
     below: ['maxCluster', 'square'],
-    data: [],
-    show: false,
-    zindex: 13,
-    opacity: 0.3,
-  },
-  sharedTile: {
-    color: '#1558D6',
-    below: [],
     data: [],
     show: false,
     zindex: 13,

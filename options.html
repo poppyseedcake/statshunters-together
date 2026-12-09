@@ -37,6 +37,7 @@
         width: 220px;
       }
 
+      #shared-name,
       #shared-link {
         box-sizing: border-box;
         display: block;
@@ -45,11 +46,116 @@
       }
 
       #shared-status {
-        margin: 0 0 8px;
+        margin: 6px 0;
       }
 
       #shared-status[data-error] {
         color: #a52218;
+      }
+
+      #shared-list,
+      #route-counts {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+
+      #shared-list li {
+        padding: 8px 0;
+      }
+
+      #shared-list li + li {
+        border-top: 1px solid #ddd;
+      }
+
+      .profile-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      #shared-list .profile-color {
+        width: 28px;
+        height: 24px;
+        flex: 0 0 28px;
+        padding: 0;
+        cursor: pointer;
+      }
+
+      .profile-label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-weight: bold;
+        overflow-wrap: anywhere;
+      }
+
+      #map-mode {
+        box-sizing: border-box;
+        border: 0;
+        margin: 0;
+        padding: 0;
+      }
+
+      #map-mode label {
+        display: flex;
+        align-items: baseline;
+        gap: 5px;
+        padding: 2px 0;
+      }
+
+      #map-mode-hint {
+        margin: 4px 0 0;
+        color: #535353;
+      }
+
+      #add-friend {
+        margin: 8px 0 12px;
+      }
+
+      #add-friend summary {
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      #shared-profile {
+        margin-top: 6px;
+      }
+
+      .main .block > summary.header {
+        display: block;
+        text-align: center;
+        font-family: inherit;
+        list-style: none;
+      }
+
+      .main .block > summary.header::marker {
+        content: '';
+      }
+
+      .shared-view-toggle {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-weight: bold;
+      }
+
+      #friends-section:not([open]) > .content,
+      #route-summary:not([open]) > .content,
+      #add-friend:not([open]) > form {
+        display: none;
+      }
+
+      .profile-details {
+        margin: 2px 0 4px;
+      }
+
+      #route-counts li {
+        display: flex;
+        justify-content: space-between;
+        gap: 6px;
+        overflow-wrap: anywhere;
       }
 
       .main .block .header {
@@ -433,17 +539,48 @@
             <div id="api-code-status" role="status"></div>
           </div>
         </div>
-        <div class="block">
-          <div class="header" id="shared-heading">Friend's tiles</div>
-          <form class="content" id="shared-profile" aria-labelledby="shared-heading">
-            <label for="shared-link">StatsHunters share link</label>
-            <input id="shared-link" type="url" placeholder="https://www.statshunters.com/share/…" required />
-            <p id="shared-status" role="status" tabindex="-1" hidden></p>
-            <input type="submit" id="shared-save" value="Load blue tiles" />
-            <input type="button" id="shared-refresh" value="Refresh" hidden />
-            <input type="button" id="shared-remove" value="Remove" hidden />
-          </form>
-        </div>
+        <details class="block" id="friends-section" open>
+          <summary class="header" id="shared-heading">Friends’ tiles</summary>
+          <div class="content" id="friends-content">
+            <label class="shared-view-toggle"><input type="checkbox" id="shared-view-toggle" disabled /> Show friends’ tiles</label>
+            <p id="shared-status" role="status" hidden></p>
+            <div id="shared-view-controls" hidden>
+              <ul id="shared-list" aria-label="Tile profiles">
+                <li id="own-profile-row">
+                  <div class="profile-row">
+                    <span class="profile-label">You</span>
+                    <input type="color" id="own-color" class="profile-color" aria-label="Your map color" title="Your map color" />
+                  </div>
+                </li>
+              </ul>
+              <details id="add-friend">
+                <summary id="add-friend-toggle">Add friend</summary>
+                <form id="shared-profile" aria-labelledby="add-friend-toggle">
+                  <label for="shared-name">Name (optional)</label>
+                  <input id="shared-name" type="text" maxlength="40" />
+                  <label for="shared-link">StatsHunters share link</label>
+                  <input id="shared-link" type="url" placeholder="https://statshunters.com/share/…" required />
+                  <input type="submit" id="shared-save" value="Add" />
+                </form>
+              </details>
+              <fieldset id="map-mode" aria-describedby="map-mode-hint" disabled>
+                <legend>Map mode</legend>
+                <label><input type="radio" name="map-mode" value="individual" checked /> Individual colors</label>
+                <label><input type="radio" name="map-mode" value="missing-all" /> Missing for everyone</label>
+                <label><input type="radio" name="map-mode" value="missing-any" /> Missing for at least one person</label>
+                <label><input type="radio" name="map-mode" value="visited-all" /> Visited by everyone</label>
+              </fieldset>
+              <p id="map-mode-hint"></p>
+            </div>
+          </div>
+        </details>
+        <details class="block" id="route-summary" hidden open>
+          <summary class="header">New tiles on route</summary>
+          <div class="content">
+            <p class="profile-details" id="route-total"></p>
+            <ul id="route-counts"></ul>
+          </div>
+        </details>
         <div id="footer">
           <div id="version"></div>
           <div id="reload-cache">Reload data</div>

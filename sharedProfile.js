@@ -62,32 +62,88 @@ async function fetchSharedTiles(code) {
   throw new Error('Could not finish importing this profile.');
 }
 
-function sharedProfileSummary(profile) {
-  if (!profile) return {configured: false};
-  return {configured: true, count: profile.tiles.length, updatedAt: profile.updatedAt};
+const profileColors = ['#1558D6', '#00835A', '#8A3EB4', '#B45D00', '#00798A', '#B92C74'];
+const mapModes = new Set(['individual', 'missing-all', 'missing-any', 'visited-all']);
+const defaultOwnColor = '#C94B0A';
+const sharedProfilesReady = migrateSharedProfiles();
+
+async function migrateSharedProfiles() {
+  const {sharedProfile, sharedProfiles} = await browser.storage.local.get(['sharedProfile', 'sharedProfiles']);
+  if (!sharedProfile) return;
+  if (!sharedProfiles) {
+    await browser.storage.local.set({sharedProfiles: [{
+      ...sharedProfile, id: crypto.randomUUID(), name: 'Friend 1', color: profileColors[0], enabled: true,
+    }]});
+  }
+  await browser.storage.local.remove('sharedProfile');
 }
 
-async function updateSharedProfile(action, link) {
-  if (action === 'status') {
-    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
-    return sharedProfileSummary(sharedProfile);
+function summarizeSharedProfiles(profiles, mode) {
+  return {mode: mode ?? 'individual', profiles: profiles.map(({id, name, color, enabled, tiles, updatedAt}) => ({
+    id, name, color, enabled, count: tiles.length, updatedAt,
+  }))};
+}
+
+function sharedViewSettings({sharedViewEnabled, sharedOwnColor}) {
+  return {enabled: sharedViewEnabled !== false, ownColor: sharedOwnColor || defaultOwnColor};
+}
+
+async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
+  await sharedProfilesReady;
+  if (action === 'mode') {
+    if (!mapModes.has(mode)) return {error: 'Select a map mode.'};
+    await browser.storage.local.set({sharedMapMode: mode});
+    return {mode};
   }
-  if (!['save', 'remove', 'refresh'].includes(action)) return {error: 'Unknown action.'};
+  if (action === 'visibility') {
+    await browser.storage.local.set({sharedViewEnabled: enabled === true});
+    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+  }
+  if (action === 'own-color') {
+    if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
+    await browser.storage.local.set({sharedOwnColor: color});
+    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+  }
+  if (action === 'status') {
+    const settings = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode', 'sharedViewEnabled', 'sharedOwnColor']);
+    return {...summarizeSharedProfiles(settings.sharedProfiles ?? [], settings.sharedMapMode), view: sharedViewSettings(settings)};
+  }
+  if (!['add', 'remove', 'refresh', 'toggle', 'color'].includes(action)) return {error: 'Unknown action.'};
   if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};
 
   updatingSharedProfile = true;
   try {
-    if (action === 'remove') {
-      await browser.storage.local.remove('sharedProfile');
-      return sharedProfileSummary();
+    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
+    const index = sharedProfiles.findIndex(profile => profile.id === id);
+    if (action === 'add') {
+      const code = parseShareCode(link);
+      if (sharedProfiles.some(profile => profile.code === code)) return {error: 'This profile is already saved.'};
+      const usedColors = new Set(sharedProfiles.map(profile => profile.color));
+      const color = profileColors.find(candidate => !usedColors.has(candidate)) ?? profileColors[sharedProfiles.length % profileColors.length];
+      let number = sharedProfiles.length + 1;
+      while (sharedProfiles.some(profile => profile.name === `Friend ${number}`)) number++;
+      const tiles = await fetchSharedTiles(code);
+      sharedProfiles.push({
+        id: crypto.randomUUID(), name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Friend ${number}`,
+        code, color, enabled: true, tiles, updatedAt: Date.now(),
+      });
+    } else {
+      if (index < 0) return {error: 'This profile is no longer saved.'};
+      const profile = sharedProfiles[index];
+      if (action === 'remove') {
+        sharedProfiles.splice(index, 1);
+      } else if (action === 'toggle') {
+        profile.enabled = enabled === true;
+      } else if (action === 'color') {
+        if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
+        profile.color = color;
+      } else {
+        profile.tiles = await fetchSharedTiles(profile.code);
+        profile.updatedAt = Date.now();
+      }
     }
-    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
-    const code = action === 'save' ? parseShareCode(link) : sharedProfile?.code;
-    if (!code) return {error: 'Add a share link first.'};
-    const tiles = await fetchSharedTiles(code);
-    const profile = {code, tiles, updatedAt: Date.now()};
-    await browser.storage.local.set({sharedProfile: profile});
-    return sharedProfileSummary(profile);
+    await browser.storage.local.set({sharedProfiles});
+    return summarizeSharedProfiles(sharedProfiles);
   } catch (error) {
     return {error: error.message};
   } finally {

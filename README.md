@@ -9,13 +9,29 @@ Mapy.com, and GPX Studio.
 
 ## Add a friend's tiles
 
-In **Friend's tiles**, paste a StatsHunters Share Link with the heatmap enabled,
-then select **Load blue tiles**. The first import reads the shared activity
-pages and may take a moment. The popup shows the tile count and the last
-successful import. **Refresh** fetches the latest tiles and **Remove** clears
-the saved link and tiles. The extension stores the share code and tile
-coordinates locally. Only the coordinates needed to render the overlay are
-sent to the planner script.
+In **Friends’ tiles**, paste a StatsHunters Share Link with the heatmap enabled.
+Enter a name if you like, then select **Add friend**. Each profile has its own
+color, visibility checkbox, tile count, and last successful import time.
+Use the color swatch next to a profile to change its map color.
+**Refresh** updates that profile. **Remove** clears its saved link and tiles.
+The extension stores names and share codes locally. The planner gets the
+enabled layers with their colors and coordinates.
+
+**Show friends’ tiles** switches between the original StatsHunters colors
+and the shared view. In the shared view, **You** is the first profile and its
+color applies to all of your visited tiles in individual mode.
+
+**Map mode** offers individual colors, tiles missing for everyone, tiles
+missing for at least one person, and tiles visited by everyone. In individual
+mode, overlapping friends appear as color insets so the personal tile remains
+visible. Comparison modes use the enabled friends and your personal tiles
+when **Show tiles** is enabled. Zoom in to highlight missing tiles in the
+visible area.
+
+Open the popup while planning a route to see **New tiles on route**. A tile
+counts as new for a person when that person's saved data does not contain it.
+Each tile is counted once per route. Your count uses the current personal
+activity filters. Friends’ counts use the data from their latest share import.
 
 ## Local development
 
