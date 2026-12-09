@@ -347,6 +347,60 @@ test('disconnect clears grid and shared personal sources but retains friends', (
   assert.equal(sources.size, 0);
 });
 
+test('returning to a retained map clears the previous account and comparison data', () => {
+  const first = mapboxFixture();
+  const second = mapboxFixture();
+  const {env} = overlay('gpxstudio', first.map);
+  first.map.addSource('planner', {type: 'geojson', data: null});
+  first.map.addLayer({id: 'planner', type: 'line', source: 'planner'});
+  env.applyOwnAccount({configured: true, version: 1});
+  env.initAfterMapLoad();
+  vm.runInContext(`
+    statshuntersTilesLoaded = statshuntersTypes.activities.show = true;
+    draw('activities', []);
+    setSharedProfiles([{id: 'friend', tiles: [[6, 6]], color: '#000000'}]);
+    drawMissingProfileTiles({minX: 5, maxX: 5, minY: 5, maxY: 5}, [
+      {id: 'sharedTile-friend-missing', color: '#000000', visited: new Set(), features: []},
+    ]);
+  `, env);
+  assert.ok(first.sources.has('sh-together-sharedTile-friend-missing'));
+
+  env.window.routeMap = second.map;
+  env.initAfterMapLoad();
+  env.window.routeMap = first.map;
+  env.initAfterMapLoad();
+  assert.ok(first.layers.has('sh-together-activities'));
+
+  env.window.routeMap = second.map;
+  env.initAfterMapLoad();
+  env.applyOwnAccount({configured: false, version: 2});
+  env.window.routeMap = first.map;
+  env.initAfterMapLoad();
+
+  assert.deepEqual([...first.layers.keys()].sort(), ['planner', 'sh-together-sharedTile-friend']);
+  assert.deepEqual([...first.sources.keys()].sort(), ['planner', 'sh-together-sharedTile-friend']);
+});
+
+test('Mapy WASM draws the active map’s comparison layers and clears the canvas without an active map', () => {
+  const {env} = overlay('mapy-wasm', {isMapyWasmShim: true});
+  const operations = [];
+  env.window.requestAnimationFrame = noop;
+  env.ensureMapyWasmCanvas = () => ({getBoundingClientRect: () => ({width: 100, height: 100})});
+  env.mapyWasmCanvasCtx = {
+    clearRect: () => operations.push('clear'), fill: () => operations.push('fill'),
+    beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop,
+  };
+  vm.runInContext(`
+    drawMissingProfileTiles({minX: 5, maxX: 5, minY: 5, maxY: 5}, [
+      {id: 'sharedTile-friend-missing', color: '#000000', visited: new Set(), features: []},
+    ]);
+  `, env);
+  env.redrawMapyWasmFillCanvas();
+  env.window.routeMap = null;
+  env.redrawMapyWasmFillCanvas();
+  assert.deepEqual(operations, ['clear', 'fill', 'clear']);
+});
+
 test('Mapbox still places the extension grid below its tiles and clears a hidden personal source', () => {
   const {map, sources, layers, layerAdds} = mapboxFixture();
   const {env} = overlay('gpxstudio', map);
@@ -379,6 +433,37 @@ test('Ride with GPS preserves extension overlays across style updates and keeps 
   assert.deepEqual([...next.layers.map(layer => layer.id)], ['activities', 'sh-together-activities']);
   assert.equal(next.layers[0], newPlannerLayer);
   assert.deepEqual(next.sources.activities.data, {});
+});
+
+test('Ride with GPS keeps incoming overlay IDs and sources without duplicating them', () => {
+  const {map, layers, sources} = mapboxFixture();
+  map.setStyle = (style, {transformStyle}) =>
+    transformStyle({layers: [...layers.values()], sources: Object.fromEntries(sources)}, style);
+  const {env} = overlay('ridewithgps', map);
+  env.addRouteEventListeners();
+  vm.runInContext(`
+    statshuntersMapLoaded = true;
+    setSharedProfiles([
+      {id: 'friend', tiles: [[6, 6]], color: '#000000'},
+      {id: 'other', tiles: [[7, 7]], color: '#000000'},
+    ]);
+  `, env);
+  const friend = 'sh-together-sharedTile-friend';
+  const other = 'sh-together-sharedTile-other';
+  const newLayer = {...layers.get(friend), paint: {'fill-color': 'red'}};
+  const newSource = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
+
+  const next = map.setStyle({layers: [newLayer], sources: {[friend]: newSource}}, {});
+  assert.deepEqual([...next.layers.map(layer => layer.id)], [friend, other]);
+  assert.equal(next.layers[0], newLayer);
+  assert.equal(next.sources[friend], newSource);
+  assert.equal(next.sources[other], sources.get(other));
+
+  const withoutLayer = map.setStyle({layers: [], sources: {[friend]: newSource}}, {});
+  assert.equal(withoutLayer.sources[friend], newSource);
+
+  const withoutSource = map.setStyle({layers: [newLayer], sources: {}}, {});
+  assert.equal(withoutSource.sources[friend], sources.get(friend));
 });
 
 test('Strava discards the previous route after the planner replaces the map', () => {

@@ -35,6 +35,7 @@ var loading = function () {
 }
 
 var initAfterMapLoad = function () {
+  clearStaleOwnLayers();
   addRouteEventListeners();
 
   statshuntersMapLoaded = true;
@@ -359,15 +360,21 @@ var addRouteEventListeners = function () {
             ...options,
             transformStyle: (previousStyle, nextStyle) => {
               if (!previousStyle) return nextStyle;
-              var preservedLayers = (previousStyle.layers || []).filter(isOverlayMapboxLayer);
-              var sourceIds = new Set(preservedLayers.map(layer => layer.source));
-              var preservedSources = Object.fromEntries(
-                Object.entries(previousStyle.sources || {}).filter(([id]) => sourceIds.has(id))
+              const nextLayers = nextStyle.layers ?? [];
+              const nextSources = nextStyle.sources ?? {};
+              const nextLayerIds = new Set(nextLayers.map(layer => layer.id));
+              const preservedLayers = (previousStyle.layers ?? [])
+                .filter(layer => isOverlayMapboxLayer(layer) && !nextLayerIds.has(layer.id));
+              const sourceIds = new Set([...preservedLayers, ...nextLayers.filter(isOverlayMapboxLayer)]
+                .map(layer => layer.source));
+              const preservedSources = Object.fromEntries(
+                Object.entries(previousStyle.sources ?? {})
+                  .filter(([id]) => sourceIds.has(id) && !Object.hasOwn(nextSources, id))
               );
               return {
                 ...nextStyle,
-                sources: { ...nextStyle.sources, ...preservedSources },
-                layers: [...nextStyle.layers, ...preservedLayers]
+                sources: {...preservedSources, ...nextSources},
+                layers: [...nextLayers, ...preservedLayers]
               };
             }
           });
@@ -1218,15 +1225,15 @@ function isOverlayMapboxLayer(layer) {
   return layer?.metadata?.['statshunters:overlay'] === true;
 }
 
-const overlayLayersByMap = new WeakMap();
+const overlayStatesByMap = new WeakMap();
 
-function overlayLayers(map) {
-  let layers = overlayLayersByMap.get(map);
-  if (!layers) {
-    layers = new Map();
-    overlayLayersByMap.set(map, layers);
+function overlayState(map) {
+  let state = overlayStatesByMap.get(map);
+  if (!state) {
+    state = {layers: new Map(), missingProfileLayers: new Set(), ownAccountVersion: undefined};
+    overlayStatesByMap.set(map, state);
   }
-  return layers;
+  return state;
 }
 
 /**
@@ -1303,7 +1310,7 @@ var addLayerToMapy = function (data, type) {
 
   const map = window.routeMap;
   const id = overlayLayerId(type);
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   let layer = map.getLayer(id);
   if (layer && layer !== layers.get(type)) return;
   if (!layer) {
@@ -1399,7 +1406,7 @@ var addLayerToMapLeaflet = function (data, type) {
   removeLayerFromLeaflet(type);
   var options = getLayerOptionsLeaflet(type)
   const map = window.routeMap;
-  overlayLayers(map).set(type, L.geoJSON(data, options).addTo(map));
+  overlayState(map).layers.set(type, L.geoJSON(data, options).addTo(map));
 }
 
 /**
@@ -1413,7 +1420,7 @@ var addLayerToMapMapbox = function (data, type) {
   }
 
   const id = overlayLayerId(type);
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   try {
     const layer = map.getLayer(id);
     const source = map.getSource(id);
@@ -1501,7 +1508,7 @@ var addLayerToMapGmap = function (data, type) {
         clickable: false,
       })
     })
-    overlayLayers(window.routeMap).set(type, d);
+    overlayState(window.routeMap).layers.set(type, d);
   } else {
     window.rwgps.MapDelegate.props.mapEngine.setSource(type + '_source', myData);
     var opt = {
@@ -1516,7 +1523,7 @@ var addLayerToMapGmap = function (data, type) {
     };
 
     window.rwgps.MapDelegate.props.mapEngine.setLayersAtKey(type, opt)
-    overlayLayers(window.routeMap).set(type, type + '_layer');
+    overlayState(window.routeMap).layers.set(type, type + '_layer');
   }
 }
 
@@ -1571,7 +1578,7 @@ var removeLayerFromMap = function (type, removeSource = false) {
 */
 var removeLayerFromMapy = function (type) {
   const map = window.routeMap;
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   const layer = layers.get(type);
   if (layer && map.getLayer(overlayLayerId(type)) === layer) map.removeLayer(layer);
   layers.delete(type);
@@ -1585,7 +1592,7 @@ var removeLayerFromMapbox = function (type, removeSource) {
   if (!map?.style) return;
 
   const id = overlayLayerId(type);
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   try {
     const layer = map.getLayer(id);
     const source = map.getSource(id);
@@ -1608,7 +1615,7 @@ var removeLayerFromMapbox = function (type, removeSource) {
 */
 var removeLayerFromLeaflet = function (type) {
   const map = window.routeMap;
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   const layer = layers.get(type);
   if (layer) {
     map.removeLayer(layer);
@@ -1621,7 +1628,7 @@ var removeLayerFromLeaflet = function (type) {
 */
 var removeLayerFromGmap = function (type) {
   const map = window.routeMap;
-  const layers = overlayLayers(map);
+  const {layers} = overlayState(map);
   const layer = layers.get(type);
   if (layer) {
     if (rideWithGpsIsGoogle) {
@@ -1918,7 +1925,6 @@ const personalTileLayers = new Set(['tile', 'maxCluster', 'cluster', 'square']);
 const comparisonLayer = 'sharedTile-comparison';
 const ownSharedLayer = 'sharedTile-own';
 const comparisonColors = {'missing-all': '#945400', 'visited-all': '#02724D'};
-const missingProfileLayers = new Set();
 const tileKey = ([x, y]) => `${x}-${y}`;
 
 function applySharedMapMode(mode) {
@@ -2015,6 +2021,8 @@ function hideSharedLayer(layer) {
 }
 
 function clearMissingProfileLayers(keep) {
+  if (!window.routeMap) return;
+  const {missingProfileLayers} = overlayState(window.routeMap);
   for (const id of missingProfileLayers) {
     if (keep?.has(id)) continue;
     hideSharedLayer(id);
@@ -2024,6 +2032,7 @@ function clearMissingProfileLayers(keep) {
 }
 
 function drawMissingProfileTiles({minX, maxX, minY, maxY}, profiles) {
+  const {missingProfileLayers} = overlayState(window.routeMap);
   const activeLayers = new Set();
   for (let x = minX; x <= maxX; x++) {
     const wrappedX = ((x % 16384) + 16384) % 16384;
@@ -2730,12 +2739,14 @@ var redrawMapyWasmFillCanvas = function () {
   var rect = canvas.getBoundingClientRect();
   ctx.clearRect(0, 0, rect.width, rect.height);
 
-  if (statshuntersDisable) {
+  const map = window.routeMap;
+  if (statshuntersDisable || !map?.isMapyWasmShim) {
     return;
   }
 
   var project = getMapyWasmProject(rect);
 
+  const {missingProfileLayers} = overlayState(map);
   const order = [...mapyWasmFillTypeOrder.slice(0, -1), ownSharedLayer, ...sharedLayerIds, comparisonLayer, ...missingProfileLayers, 'badges'];
   order.forEach(function (type) {
     var data = mapyWasmFillData[type];
@@ -3996,6 +4007,20 @@ var getData = function (endpoint, callback, data = {}) {
   return;
 }
 
+const ownDataLayers = ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner'];
+
+function clearStaleOwnLayers() {
+  if (!window.routeMap) return;
+  const state = overlayState(window.routeMap);
+  if (state.ownAccountVersion === ownAccountVersion) return;
+
+  for (const type of [...ownDataLayers, 'grid', ownSharedLayer, comparisonLayer]) {
+    removeLayerFromMap(type, true);
+  }
+  clearMissingProfileLayers();
+  state.ownAccountVersion = ownAccountVersion;
+}
+
 // A configuration change invalidates all results from the previous account.
 var applyOwnAccount = function ({configured, version}) {
   ownAccountVersion = version;
@@ -4011,14 +4036,8 @@ var applyOwnAccount = function ({configured, version}) {
   statshuntersActivitiesLoading = false;
   statshuntersBadgesLoaded = false;
 
-  for (const type of ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner']) {
-    statshuntersTypes[type].data = [];
-    removeLayerFromMap(type, true);
-  }
-  removeLayerFromMap('grid', true);
-  hideSharedLayer(ownSharedLayer);
-  hideSharedLayer(comparisonLayer);
-  clearMissingProfileLayers();
+  for (const type of ownDataLayers) statshuntersTypes[type].data = [];
+  clearStaleOwnLayers();
   hideBadgeTooltip();
   statshuntersTypes.squareCorners.data = undefined;
   statshuntersTypes.badges.achieved = [];
