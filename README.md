@@ -50,9 +50,10 @@ from its background script. If you upgrade from an earlier version, the
 extension moves the saved code out of Firefox Sync and clears the old caches.
 Use **Remove code** to disconnect your own account on this device.
 
-For linting and packaging, run:
+For regression tests, linting, and packaging, run:
 
 ```sh
+node --test
 npx --yes web-ext lint
 npx --yes web-ext build --overwrite-dest
 ```

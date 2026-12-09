@@ -35,6 +35,7 @@ var loading = function () {
 }
 
 var initAfterMapLoad = function () {
+  clearStaleOwnLayers();
   addRouteEventListeners();
 
   statshuntersMapLoaded = true;
@@ -82,10 +83,7 @@ var initColors = function () {
 
 // check if the layer has a path
 var checkLayerForNewTilesKomoot = function (e) {
-  if (e.dataType !== 'source' || e.sourceId == 'square' || e.sourceId == 'tile' || isSharedLayer(e.sourceId) || e.sourceId == 'newTile' || e.sourceId == 'maxCluster') {
-    return;
-  }
-  if (e.dataType == 'source' && e.sourceId.match(/^komoot_tour/)) {
+  if (e.dataType === 'source' && /^komoot_tour/.test(e.sourceId)) {
     getNewTiles();
   }
 }
@@ -261,29 +259,7 @@ var addRouteEventListeners = function () {
       window.routeMap.on('layerremove', checkLayerForNewTilesMapa);
       break;
     case 'strava':
-      window.addEventListener('strava:route:change', (event) => {
-        const route = event.detail;
-
-        if (route.features.length > 0) {
-          const coordinates = route.features[0].geometry.coordinates;
-          var tiles = new Set();
-          coordinates.forEach(function (coor) {
-            let long = long2tile(coor[0], 14);
-            let lat = lat2tile(coor[1], 14);
-            tiles.add(long + "-" + lat);
-          })
-
-          let data = [];
-          tiles.forEach(tile => {
-            var coords = tile.split("-");
-            data.push(coords);
-          });
-
-          statshuntersTypes['newTile'].data = data;
-          drawType('newTile');
-          bringPathLayerToFront();
-        }
-      });
+      window.addEventListener('strava:route:change', onStravaRouteChange);
 
       window.routeMap.on('moveend', drawGrid);
 
@@ -344,7 +320,7 @@ var addRouteEventListeners = function () {
         getNewTiles();
       });
       signals.addListener(window, "layer-enable", function (e) {
-        if (e.target.constructor.NAME == 'SMap.Layer.Geometry' && e.target._id != 'newTile') {
+        if (e.target.constructor.NAME == 'SMap.Layer.Geometry' && e.target._id !== overlayLayerId('newTile')) {
           getNewTiles();
         }
       });
@@ -374,32 +350,23 @@ var addRouteEventListeners = function () {
         window.routeMap.addListener('zoom_changed', drawGrid)
         window.routeMap.addListener('dragend', drawGrid)
       } else {
-        window.routeMap.on('moveend', drawGrid);
+        const map = window.routeMap;
+        map.on('moveend', drawGrid);
 
         // Intercept setStyle to preserve our custom layers so RWGPS route
         // updates don't wipe them, eliminating the redraw flicker.
-        var rwgpsOurSources = new Set(Object.keys(statshuntersTypes).concat(['grid', 'activities', 'badges', 'squarePlanner']));
-        var origSetStyle = window.routeMap.setStyle.bind(window.routeMap);
-        window.routeMap.setStyle = function (style, options) {
+        const origSetStyle = map.setStyle.bind(map);
+        map.setStyle = function (style, options) {
+          const accountVersion = ownAccountVersion;
           return origSetStyle(style, {
             ...options,
-            transformStyle: (previousStyle, nextStyle) => {
-              if (!previousStyle) return nextStyle;
-              var preservedSources = Object.fromEntries(
-                Object.entries(previousStyle.sources || {}).filter(([k]) => rwgpsOurSources.has(k))
-              );
-              var preservedLayers = (previousStyle.layers || []).filter(l => rwgpsOurSources.has(l.id));
-              return {
-                ...nextStyle,
-                sources: { ...nextStyle.sources, ...preservedSources },
-                layers: [...nextStyle.layers, ...preservedLayers]
-              };
-            }
+            transformStyle: (previousStyle, nextStyle) => preserveRwgpsOverlays(previousStyle, nextStyle, accountVersion)
           });
         };
 
-        window.routeMap.on('style.load', () => {
-          if (!window.routeMap.getSource('tile')) {
+        map.on('style.load', () => {
+          if (map !== window.routeMap) return;
+          if (!map.getSource(overlayLayerId('tile'))) {
             // transformStyle not supported or first load — full redraw needed
             drawAllWait();
             drawActivities();
@@ -842,14 +809,22 @@ var showZoomInfoWindow = function () {
 * Calc long 2 tile
 */
 var long2tile = function (long, zoom) {
-  return (Math.floor((long + 180) / 360 * Math.pow(2, zoom)));
+  return Math.floor(longitudeInTiles(long, zoom));
+}
+
+function longitudeInTiles(long, zoom) {
+  return (long + 180) / 360 * Math.pow(2, zoom);
 }
 
 /**
 * Calc lat 2 tile
 */
 var lat2tile = function (lat, zoom) {
-  return (Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom)));
+  return Math.floor(latitudeInTiles(lat, zoom));
+}
+
+function latitudeInTiles(lat, zoom) {
+  return (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom);
 }
 
 /**
@@ -1033,21 +1008,10 @@ var drawGrid = function () {
     clearTimeout(comparisonTimer);
     comparisonTimer = setTimeout(drawComparisonTiles, 100);
   }
-  if (!statshuntersTilesLoaded) {
-    return;
-  }
-
-  removeLayerFromMap('grid');
-
-  if (statshuntersDisable || statshuntersHiddenByPage) {
-    return;
-  }
-
-  if (!statshuntersShowGrid) {
-    return;
-  }
-
-  if (window.routeMap.getZoom() < 9) {
+  if (!window.routeMap) return;
+  if (!statshuntersTilesLoaded || statshuntersDisable || statshuntersHiddenByPage ||
+      !statshuntersShowGrid || window.routeMap.getZoom() < 9) {
+    removeLayerFromMap('grid', true);
     return;
   }
 
@@ -1060,7 +1024,7 @@ var drawGrid = function () {
     }
   };
 
-  statshuntersLayers['grid'] = addLayerToMap(data, 'grid');
+  addLayerToMap(data, 'grid');
 }
 
 /**
@@ -1199,9 +1163,7 @@ var getLayerOptionsMapbox = function (type) {
   switch (type) {
     case 'badges':
       return {
-        'id': type,
         'type': 'circle',
-        'source': type,
         'paint': {
           'circle-radius': 10,
           'circle-color': badgeColorExpression(),
@@ -1212,9 +1174,7 @@ var getLayerOptionsMapbox = function (type) {
     case 'activities':
     case 'grid':
       return {
-        'id': type,
         'type': 'line',
-        'source': type,
         'paint': {
           'line-color': statshuntersTypes[type].color,
           'line-width': 1,
@@ -1223,9 +1183,7 @@ var getLayerOptionsMapbox = function (type) {
       }
     case 'squarePlanner':
       return {
-        'id': type,
         'type': 'line',
-        'source': type,
         'paint': {
           'line-color': statshuntersTypes[type].color,
           'line-width': 2,
@@ -1234,9 +1192,7 @@ var getLayerOptionsMapbox = function (type) {
       }
     default:
       return {
-        'id': type,
         'type': 'fill',
-        'source': type,
         'layout': {},
         'paint': {
           'fill-color': statshuntersTypes[type].color,
@@ -1244,6 +1200,57 @@ var getLayerOptionsMapbox = function (type) {
         }
       }
   }
+}
+
+const overlayLayerPrefix = 'sh-together-';
+
+function overlayLayerId(type) {
+  return overlayLayerPrefix + type;
+}
+
+function isOverlayMapboxLayer(layer) {
+  return layer?.metadata?.['statshunters:overlay'] === true;
+}
+
+function isCurrentAccountOverlay(layer) {
+  return isOverlayMapboxLayer(layer) && layer.metadata['statshunters:accountVersion'] === ownAccountVersion;
+}
+
+function preserveRwgpsOverlays(previousStyle, nextStyle, accountVersion) {
+  const requestIsCurrent = accountVersion === ownAccountVersion;
+  const rejectedSources = new Set();
+  const nextLayers = (nextStyle.layers ?? []).filter(layer => {
+    if (!isOverlayMapboxLayer(layer) || (requestIsCurrent && isCurrentAccountOverlay(layer))) return true;
+    rejectedSources.add(layer.source);
+    return false;
+  });
+  const nextLayerIds = new Set(nextLayers.map(layer => layer.id));
+  const preservedLayers = (previousStyle?.layers ?? [])
+    .filter(layer => isCurrentAccountOverlay(layer) && !nextLayerIds.has(layer.id));
+  const layers = [...nextLayers, ...preservedLayers];
+  const overlaySources = new Set(layers.filter(isCurrentAccountOverlay).map(layer => layer.source));
+  const plannerSources = new Set(nextLayers.filter(layer => !isOverlayMapboxLayer(layer)).map(layer => layer.source));
+
+  const nextSources = Object.fromEntries(Object.entries(nextStyle.sources ?? {}).filter(([id]) => {
+    if (rejectedSources.has(id)) return false;
+    if (!id.startsWith(overlayLayerPrefix) || plannerSources.has(id)) return true;
+    return requestIsCurrent && overlaySources.has(id);
+  }));
+  const preservedSources = Object.fromEntries(Object.entries(previousStyle?.sources ?? {})
+    .filter(([id]) => overlaySources.has(id) && !Object.hasOwn(nextSources, id)));
+
+  return {...nextStyle, sources: {...preservedSources, ...nextSources}, layers};
+}
+
+const overlayStatesByMap = new WeakMap();
+
+function overlayState(map) {
+  let state = overlayStatesByMap.get(map);
+  if (!state) {
+    state = {layers: new Map(), missingProfileLayers: new Set(), ownAccountVersion: undefined};
+    overlayStatesByMap.set(map, state);
+  }
+  return state;
 }
 
 /**
@@ -1318,12 +1325,17 @@ var addLayerToMapy = function (data, type) {
     options.width = 1;
   }
 
-  if (!window.routeMap.getLayer(type)) {
-    var newLayer = new SMap.Layer.Geometry(type);
-    window.routeMap.addLayer(newLayer);
-    newLayer.enable();
+  const map = window.routeMap;
+  const id = overlayLayerId(type);
+  const {layers} = overlayState(map);
+  let layer = map.getLayer(id);
+  if (layer && layer !== layers.get(type)) return;
+  if (!layer) {
+    layer = new SMap.Layer.Geometry(id);
+    map.addLayer(layer);
+    layers.set(type, layer);
+    layer.enable();
   }
-  var layer = window.routeMap.getLayer(type);
   layer.removeAll();
 
   if (data.features) {
@@ -1410,50 +1422,65 @@ var addLayerToMapy = function (data, type) {
 var addLayerToMapLeaflet = function (data, type) {
   removeLayerFromLeaflet(type);
   var options = getLayerOptionsLeaflet(type)
-  return L.geoJSON(data, options).addTo(window.routeMap);
+  const map = window.routeMap;
+  overlayState(map).layers.set(type, L.geoJSON(data, options).addTo(map));
 }
 
 /**
 * Add layer to Mapbox map
 */
 var addLayerToMapMapbox = function (data, type) {
-  if (!window.routeMap || !window.routeMap.style) {
+  const map = window.routeMap;
+  if (!map?.style) {
     shDebug('map is gone, skip adding layer');
     return;
   }
 
+  const id = overlayLayerId(type);
+  const {layers} = overlayState(map);
   try {
-    var source = window.routeMap.getSource(type);
+    let layer = map.getLayer(id);
+    if (isOverlayMapboxLayer(layer) && !isCurrentAccountOverlay(layer)) {
+      removeLayerFromMapbox(type, true);
+      layer = map.getLayer(id);
+      if (layer) return;
+    }
+    const source = map.getSource(id);
+    // A style reload can recreate a source alongside its tagged layer.
+    if (layer ? !isOverlayMapboxLayer(layer) : source && source !== layers.get(type)) return;
     if (source) {
       source.setData(data);
     } else {
-      window.routeMap.addSource(type, {
+      map.addSource(id, {
         'type': 'geojson',
         'data': data
       });
     }
+    layers.set(type, map.getSource(id));
 
-    var options = getLayerOptionsMapbox(type);
+    const options = {
+      ...getLayerOptionsMapbox(type), id, source: id,
+      metadata: {'statshunters:overlay': true, 'statshunters:accountVersion': ownAccountVersion},
+    };
     if (type == 'badges') {
       addBadgeHoverMapbox();
     }
-    if (!window.routeMap.getLayer(type)) {
+    if (!layer) {
       var below = getBelow(type);
       if (below) {
-        window.routeMap.addLayer(options, below);
+        map.addLayer(options, below);
       } else {
-        window.routeMap.addLayer(options);
+        map.addLayer(options);
       }
     } else {
       Object.entries(options.paint || {}).forEach(([key, value]) => {
-        window.routeMap.setPaintProperty(type, key, value);
+        map.setPaintProperty(id, key, value);
       });
     }
   } catch (e) {
     shDebug('map was torn down while adding layer: ' + e.message);
     return;
   }
-  return type;
 }
 
 /**
@@ -1506,7 +1533,7 @@ var addLayerToMapGmap = function (data, type) {
         clickable: false,
       })
     })
-    return d;
+    overlayState(window.routeMap).layers.set(type, d);
   } else {
     window.rwgps.MapDelegate.props.mapEngine.setSource(type + '_source', myData);
     var opt = {
@@ -1521,14 +1548,15 @@ var addLayerToMapGmap = function (data, type) {
     };
 
     window.rwgps.MapDelegate.props.mapEngine.setLayersAtKey(type, opt)
-    return type + '_layer';
+    overlayState(window.routeMap).layers.set(type, type + '_layer');
   }
 }
 
 /**
 * Remove layer from map
 */
-var removeLayerFromMap = function (type) {
+var removeLayerFromMap = function (type, removeSource = false) {
+  if (!window.routeMap) return;
   switch (window.routeType) {
     case 'mapy':
       removeLayerFromMapy(type)
@@ -1552,7 +1580,7 @@ var removeLayerFromMap = function (type) {
       if (rideWithGpsIsGoogle) {
         removeLayerFromGmap(type);
       } else {
-        removeLayerFromMapbox(type);
+        removeLayerFromMapbox(type, removeSource);
       }
       break;
     case 'locusmap':
@@ -1565,7 +1593,7 @@ var removeLayerFromMap = function (type) {
     case 'alltrails':
     case 'trailmap':
     case 'geovelo':
-      removeLayerFromMapbox(type);
+      removeLayerFromMapbox(type, removeSource);
       break;
   }
 }
@@ -1574,23 +1602,33 @@ var removeLayerFromMap = function (type) {
 * Remove layer from Mapy map
 */
 var removeLayerFromMapy = function (type) {
-  if (window.routeMap.getLayer(type)) {
-    var layer = window.routeMap.getLayer(type);
-    window.routeMap.removeLayer(layer);
-  }
+  const map = window.routeMap;
+  const {layers} = overlayState(map);
+  const layer = layers.get(type);
+  if (layer && map.getLayer(overlayLayerId(type)) === layer) map.removeLayer(layer);
+  layers.delete(type);
 }
 
 /**
 * Remove layer from Mapbox map
 */
-var removeLayerFromMapbox = function (type) {
-  if (!window.routeMap || !window.routeMap.style) {
-    return;
-  }
+var removeLayerFromMapbox = function (type, removeSource) {
+  const map = window.routeMap;
+  if (!map?.style) return;
 
+  const id = overlayLayerId(type);
+  const {layers} = overlayState(map);
   try {
-    if (window.routeMap.getLayer(type)) {
-      window.routeMap.removeLayer(type);
+    const layer = map.getLayer(id);
+    const source = map.getSource(id);
+    const ownsLayer = isOverlayMapboxLayer(layer);
+    if (ownsLayer) {
+      map.removeLayer(id);
+      if (source) layers.set(type, source);
+    }
+    if (removeSource && source && (ownsLayer || (!layer && source === layers.get(type)))) {
+      map.removeSource(id);
+      layers.delete(type);
     }
   } catch (e) {
     shDebug('map was torn down while removing layer: ' + e.message);
@@ -1601,8 +1639,12 @@ var removeLayerFromMapbox = function (type) {
 * Remove layer from Leaflet map
 */
 var removeLayerFromLeaflet = function (type) {
-  if (statshuntersLayers[type]) {
-    window.routeMap.removeLayer(statshuntersLayers[type]);
+  const map = window.routeMap;
+  const {layers} = overlayState(map);
+  const layer = layers.get(type);
+  if (layer) {
+    map.removeLayer(layer);
+    layers.delete(type);
   }
 }
 
@@ -1610,16 +1652,16 @@ var removeLayerFromLeaflet = function (type) {
 * Remove layer from Gmap map
 */
 var removeLayerFromGmap = function (type) {
-  if (type in statshuntersLayers && statshuntersLayers[type] !== undefined) {
+  const map = window.routeMap;
+  const {layers} = overlayState(map);
+  const layer = layers.get(type);
+  if (layer) {
     if (rideWithGpsIsGoogle) {
-      if (Array.isArray(statshuntersLayers[type])) {
-        statshuntersLayers[type].forEach(item => {
-          window.routeMap.data.remove(item)
-        })
-      }
+      if (Array.isArray(layer)) layer.forEach(item => map.data.remove(item));
     } else {
       window.rwgps.MapDelegate.props.mapEngine.setLayersAtKey(type, {})
     }
+    layers.delete(type);
   }
 }
 
@@ -1748,22 +1790,15 @@ var draw = function (layer, features) {
     "features": features
   }
 
-  statshuntersLayers[layer] = addLayerToMap(data, layer);
+  if (window.routeMap) addLayerToMap(data, layer);
 }
 
 /**
 * get below for ordering layers
 */
 var getBelow = function (type) {
-  var below = false;
-  if (statshuntersTypes[type].below) {
-    below = statshuntersTypes[type].below.find(function (item) {
-      if (window.routeMap.getLayer(item)) {
-        return item;
-      }
-      return false;
-    });
-  }
+  const below = (statshuntersTypes[type].below || []).map(overlayLayerId)
+    .find(id => isOverlayMapboxLayer(window.routeMap.getLayer(id)));
 
   // Trailmap provides a slot for overlays, under its route lines and map labels
   if (!below && window.routeType == 'trailmap' && window.routeMap.getLayer(window.trailmap.overlayBeforeLayerId)) {
@@ -1915,7 +1950,6 @@ const personalTileLayers = new Set(['tile', 'maxCluster', 'cluster', 'square']);
 const comparisonLayer = 'sharedTile-comparison';
 const ownSharedLayer = 'sharedTile-own';
 const comparisonColors = {'missing-all': '#945400', 'visited-all': '#02724D'};
-const missingProfileLayers = new Set();
 const tileKey = ([x, y]) => `${x}-${y}`;
 
 function applySharedMapMode(mode) {
@@ -1940,12 +1974,7 @@ function setSharedProfiles(profiles) {
   const nextLayers = profiles.map(profile => `sharedTile-${profile.id}`);
   for (const layer of sharedLayerIds) {
     if (!nextLayers.includes(layer)) {
-      if (window.routeMap) {
-        removeLayerFromMap(layer);
-        const map = window.routeMap;
-        if (map.getSource?.(layer) && !map.getLayer(layer)) map.removeSource(layer);
-      }
-      delete statshuntersLayers[layer];
+      hideSharedLayer(layer);
       delete statshuntersTypes[layer];
     }
   }
@@ -2013,22 +2042,22 @@ function profileTileBand(x, y, index, count) {
 }
 
 function hideSharedLayer(layer) {
-  removeLayerFromMap(layer);
-  delete statshuntersLayers[layer];
+  removeLayerFromMap(layer, true);
 }
 
 function clearMissingProfileLayers(keep) {
+  if (!window.routeMap) return;
+  const {missingProfileLayers} = overlayState(window.routeMap);
   for (const id of missingProfileLayers) {
     if (keep?.has(id)) continue;
     hideSharedLayer(id);
-    const map = window.routeMap;
-    if (map.style && map.getSource?.(id) && !map.getLayer(id)) map.removeSource(id);
     delete statshuntersTypes[id];
     missingProfileLayers.delete(id);
   }
 }
 
 function drawMissingProfileTiles({minX, maxX, minY, maxY}, profiles) {
+  const {missingProfileLayers} = overlayState(window.routeMap);
   const activeLayers = new Set();
   for (let x = minX; x <= maxX; x++) {
     const wrappedX = ((x % 16384) + 16384) % 16384;
@@ -2735,12 +2764,14 @@ var redrawMapyWasmFillCanvas = function () {
   var rect = canvas.getBoundingClientRect();
   ctx.clearRect(0, 0, rect.width, rect.height);
 
-  if (statshuntersDisable) {
+  const map = window.routeMap;
+  if (statshuntersDisable || !map?.isMapyWasmShim) {
     return;
   }
 
   var project = getMapyWasmProject(rect);
 
+  const {missingProfileLayers} = overlayState(map);
   const order = [...mapyWasmFillTypeOrder.slice(0, -1), ownSharedLayer, ...sharedLayerIds, comparisonLayer, ...missingProfileLayers, 'badges'];
   order.forEach(function (type) {
     var data = mapyWasmFillData[type];
@@ -2799,7 +2830,7 @@ var removeLayerFromMapyWasm = function (type) {
       existing.destroy();
       delete mapyWasmGeometries[type];
     }
-  } else {
+  } else if (Object.hasOwn(mapyWasmFillData, type)) {
     delete mapyWasmFillData[type];
     mapyWasmScheduleRedraw();
   }
@@ -3200,25 +3231,58 @@ var getNewTilesForLocus = function() {
 }
 
 var getNewTilesGpxStudio = function () {
-  let tiles = new Set();
-  const layers = window.routeMap.getStyle().layers.filter(function (layer) {
-    return gpxStudioFileId.test(layer.id);
-  });
-
-  layers.forEach(function (layer) {
-    var source = window.routeMap.getSource(layer.source);
-    if (!source || !source._data || !source._data.geojson || !source._data.geojson.features) return;
-    source._data.geojson.features.forEach(function (line) {
-      if (!line.geometry || !line.geometry.coordinates) return;
-      line.geometry.coordinates.forEach(function (coor) {
-        let long = long2tile(coor[0], 14);
-        let lat = lat2tile(coor[1], 14);
-        tiles.add(long + "-" + lat);
-      });
-    });
-  });
-
+  const tiles = new Set();
+  for (const layer of window.routeMap.getStyle()?.layers ?? []) {
+    if (!gpxStudioFileId.test(layer.id)) continue;
+    const data = getSourceGeoJSON(window.routeMap.getSource(layer.source));
+    for (const feature of data?.features ?? []) {
+      const {type, coordinates = []} = feature.geometry ?? {};
+      if (type === 'LineString') addRouteLineTiles(tiles, coordinates);
+      if (type === 'MultiLineString') coordinates.forEach(line => addRouteLineTiles(tiles, line));
+    }
+  }
   return tiles;
+}
+
+function addRouteLineTiles(tiles, coordinates) {
+  let previous;
+  for (const [longitude, latitude] of coordinates) {
+    if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+      previous = undefined;
+      continue;
+    }
+    const wrappedLongitude = longitude < -180 || longitude > 180
+      ? (((longitude + 180) % 360 + 360) % 360) - 180 : longitude;
+    const x = longitudeInTiles(wrappedLongitude, 14);
+    const y = latitudeInTiles(Math.max(-85.051128, Math.min(85.051128, latitude)), 14);
+    const point = [x, y];
+    addRouteSegmentTiles(tiles, previous ?? point, point);
+    previous = point;
+  }
+}
+
+function addRouteSegmentTiles(tiles, [fromX, fromY], [toX, toY]) {
+  const width = 2 ** 14;
+  // Follow the shorter path when two route points straddle the antimeridian.
+  if (toX - fromX > width / 2) toX -= width;
+  if (fromX - toX > width / 2) toX += width;
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const stepX = Math.sign(dx);
+  const stepY = Math.sign(dy);
+  let x = Math.floor(fromX);
+  let y = Math.floor(fromY);
+  const endX = Math.floor(toX);
+  const endY = Math.floor(toY);
+  while (true) {
+    tiles.add(tileKey([((x % width) + width) % width, y]));
+    if (x === endX && y === endY) break;
+    // Compare the distance along the segment to the next grid line on each axis.
+    const crossX = x === endX ? Infinity : (x + (stepX > 0 ? 1 : 0) - fromX) / dx;
+    const crossY = y === endY ? Infinity : (y + (stepY > 0 ? 1 : 0) - fromY) / dy;
+    if (crossX <= crossY) x += stepX;
+    if (crossY <= crossX) y += stepY;
+  }
 }
 
 /**
@@ -3311,23 +3375,33 @@ var getNewTilesHammerhead = function () {
 /**
 * Get new tiles for type Strava
 */
+const stravaRouteTilesByMap = new WeakMap();
+
 var getNewTilesStrava = function () {
-  let tiles = new Set();
-  const layers = window.routeMap.getStyle().layers.filter(function (layer) {
-    return layer.id.match(/^route-.*-polyline/);
-  });
+  const eventTiles = stravaRouteTilesByMap.get(window.routeMap);
+  if (eventTiles) return eventTiles;
+  const tiles = new Set();
+  for (const layer of window.routeMap.getStyle()?.layers ?? []) {
+    if (!/^route-.*-polyline/.test(layer.id)) continue;
+    const data = getSourceGeoJSON(window.routeMap.getSource(layer.source));
+    getStravaFeatureTiles(data?.features, tiles);
+  }
+  return tiles;
+}
 
-  layers.forEach(function (layer) {
-    var source = window.routeMap.getSource(layer.source);
-    source._data.features.map(function (e) {
-      e.geometry.coordinates.forEach(function (coor) {
-        let long = long2tile(coor[0], 14);
-        let lat = lat2tile(coor[1], 14);
-        tiles.add(long + "-" + lat);
-      })
-    });
-  });
+function onStravaRouteChange(event) {
+  const map = window.routeMap;
+  if (!map) return;
+  stravaRouteTilesByMap.set(map, getStravaFeatureTiles(event.detail?.features));
+  getNewTiles();
+}
 
+function getStravaFeatureTiles(features, tiles = new Set()) {
+  for (const feature of features ?? []) {
+    const {type, coordinates = []} = feature?.geometry ?? {};
+    if (!type || type === 'LineString') addRouteLineTiles(tiles, coordinates);
+    if (type === 'MultiLineString') coordinates.forEach(line => addRouteLineTiles(tiles, line));
+  }
   return tiles;
 }
 
@@ -3769,8 +3843,9 @@ var addBadgeHoverMapbox = function () {
 
 var badgeHoverMapbox = function (e) {
   var map = window.routeMap;
+  const id = overlayLayerId('badges');
   try {
-    if (!map || !map.getLayer || !map.getLayer('badges')) {
+    if (!isOverlayMapboxLayer(map?.getLayer?.(id))) {
       hideBadgeTooltip();
       return;
     }
@@ -3781,7 +3856,7 @@ var badgeHoverMapbox = function (e) {
       hideBadgeTooltip();
       return;
     }
-    var features = map.queryRenderedFeatures([x, y], { layers: ['badges'] });
+    var features = map.queryRenderedFeatures([x, y], { layers: [id] });
     if (features.length) {
       showBadgeTooltip(badgeTooltipText(features[0].properties), e.clientX, e.clientY);
     } else {
@@ -3812,17 +3887,13 @@ var getSquarePlanner = function () {
  * Draw Square Planner
 */
 var drawSquarePlanner = function () {
-  if (statshuntersTypes['squareCorners'].data === undefined || statshuntersTypes['squareCorners'].data.length <= 0) {
+  if (!window.routeMap) return;
+  const square = statshuntersTypes.squareCorners.data;
+  if (!square) {
+    removeLayerFromMap('squarePlanner');
     return;
   }
-  if (statshuntersTypes['squareCorners'].data.hasOwnProperty('cur') && !statshuntersTypes['squareCorners'].data.hasOwnProperty('new')) {
-    statshuntersTypes['squareCorners'].data['new'] = statshuntersTypes['squareCorners'].data.cur;
-  }
-  var first = [statshuntersTypes['squareCorners'].data.new.x1, statshuntersTypes['squareCorners'].data.new.y1];
-  var last = [statshuntersTypes['squareCorners'].data.new.x2, statshuntersTypes['squareCorners'].data.new.y2];
-
-
-  var feature = createFeature(first[0], first[1], last[0], last[1]);
+  const feature = createFeature(square.x1, square.y1, square.x2, square.y2);
   draw('squarePlanner', [feature]);
 }
 
@@ -3961,6 +4032,20 @@ var getData = function (endpoint, callback, data = {}) {
   return;
 }
 
+const ownDataLayers = ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner'];
+
+function clearStaleOwnLayers() {
+  if (!window.routeMap) return;
+  const state = overlayState(window.routeMap);
+  if (state.ownAccountVersion === ownAccountVersion) return;
+
+  for (const type of [...ownDataLayers, 'grid', ownSharedLayer, comparisonLayer]) {
+    removeLayerFromMap(type, true);
+  }
+  clearMissingProfileLayers();
+  state.ownAccountVersion = ownAccountVersion;
+}
+
 // A configuration change invalidates all results from the previous account.
 var applyOwnAccount = function ({configured, version}) {
   ownAccountVersion = version;
@@ -3976,10 +4061,10 @@ var applyOwnAccount = function ({configured, version}) {
   statshuntersActivitiesLoading = false;
   statshuntersBadgesLoaded = false;
 
-  for (const type of ['tile', 'square', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'activities', 'badges', 'squarePlanner']) {
-    statshuntersTypes[type].data = [];
-    if (window.routeMap && statshuntersLayers[type] !== undefined) removeLayerFromMap(type);
-  }
+  for (const type of ownDataLayers) statshuntersTypes[type].data = [];
+  clearStaleOwnLayers();
+  hideBadgeTooltip();
+  statshuntersTypes.squareCorners.data = undefined;
   statshuntersTypes.badges.achieved = [];
   drawSharedTiles();
   getMeta();
@@ -4098,7 +4183,7 @@ window.addEventListener('message', function (ev) {
       statshuntersTypes[ev.data.key].show = ev.data.value;
       if (ev.data.value) {
         getSquarePlanner();
-      } else {
+      } else if (window.routeMap) {
         removeLayerFromMap('squarePlanner');
       }
       break;
@@ -4186,7 +4271,6 @@ var cacheCallbacks = {};
 // Set some variables
 var statshuntersDisable = false;
 var statshuntersHiddenByPage = false;
-var statshuntersLayers = {};
 var statshuntersFilters = {};
 var statshuntersDebugger = true;
 var ownAccountConfigured = false;
@@ -4283,7 +4367,7 @@ var statshuntersTypes = {
     opacity: 1
   },
   squareCorners: {
-    data: [],
+    data: undefined,
   }
 }
 

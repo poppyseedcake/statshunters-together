@@ -479,73 +479,75 @@
               <input type="checkbox" id="disable" />
               <label for="disable">Hide all</label>
             </div>
-            <div>
-              <strong>Tiles</strong>
-            </div>
-            <div>
-              <input type="checkbox" id="tile" />
-              <label for="tile">Show tiles</label>
-            </div>
-            <div>
-              <input type="checkbox" id="square" />
-              <label for="square">Show square</label>
-            </div>
-            <div>
-              <input type="checkbox" id="maxCluster" />
-              <label for="maxCluster">Show max cluster</label>
-            </div>
-            <div>
-              <input type="checkbox" id="cluster" />
-              <label for="cluster">Show cluster</label>
-            </div>
-            <div>
-              <input type="checkbox" id="routeTile" />
-              <label for="routeTile">Show routes</label>
-            </div>
-            <div>
-              <input type="checkbox" id="newTile" />
-              <label for="newTile">Show new route</label>
-            </div>
-            <div>
-              <input type="checkbox" id="grid" />
-              <label for="grid">Show grid</label>
-            </div>
-            <div>
-              <input type="checkbox" id="showTilesAsOutline" />
-              <label for="showTilesAsOutline">Show tiles as outline</label>
-            </div>
-            <div>
-              <strong>Other</strong>
-            </div>
-            <div>
-              <input type="checkbox" id="activities" />
-              <label for="activities">Show activities</label>
-            </div>
-            <div>
-              <input type="checkbox" id="badges" />
-              <label for="badges">Show badges</label>
-            </div>
-            <div>
-              <strong>General</strong>
-            </div>
-            <div class="slider">
+            <div id="personal-display" hidden>
               <div>
-                <input
-                  type="range"
-                  id="opacity"
-                  min="1"
-                  max="20"
-                  steps="1"
-                  style="width: 100px"
-                />
+                <strong>Tiles</strong>
               </div>
-              <div class="opacity-text">
-                Opacity factor (<span id="opacity-value"></span>%)
+              <div>
+                <input type="checkbox" id="tile" />
+                <label for="tile">Show tiles</label>
               </div>
-            </div>
-            <div class="clear"></div>
-            <div>
-              <a href="#" id="refresh-color">Reload colors</a>
+              <div>
+                <input type="checkbox" id="square" />
+                <label for="square">Show square</label>
+              </div>
+              <div>
+                <input type="checkbox" id="maxCluster" />
+                <label for="maxCluster">Show max cluster</label>
+              </div>
+              <div>
+                <input type="checkbox" id="cluster" />
+                <label for="cluster">Show cluster</label>
+              </div>
+              <div>
+                <input type="checkbox" id="routeTile" />
+                <label for="routeTile">Show routes</label>
+              </div>
+              <div>
+                <input type="checkbox" id="newTile" />
+                <label for="newTile">Show new route</label>
+              </div>
+              <div>
+                <input type="checkbox" id="grid" />
+                <label for="grid">Show grid</label>
+              </div>
+              <div>
+                <input type="checkbox" id="showTilesAsOutline" />
+                <label for="showTilesAsOutline">Show tiles as outline</label>
+              </div>
+              <div>
+                <strong>Other</strong>
+              </div>
+              <div>
+                <input type="checkbox" id="activities" />
+                <label for="activities">Show activities</label>
+              </div>
+              <div>
+                <input type="checkbox" id="badges" />
+                <label for="badges">Show badges</label>
+              </div>
+              <div>
+                <strong>General</strong>
+              </div>
+              <div class="slider">
+                <div>
+                  <input
+                    type="range"
+                    id="opacity"
+                    min="1"
+                    max="20"
+                    steps="1"
+                    style="width: 100px"
+                  />
+                </div>
+                <div class="opacity-text">
+                  Opacity factor (<span id="opacity-value"></span>%)
+                </div>
+              </div>
+              <div class="clear"></div>
+              <div>
+                <a href="#" id="refresh-color">Reload colors</a>
+              </div>
             </div>
           </div>
         </div>
