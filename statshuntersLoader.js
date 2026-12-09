@@ -1,168 +1,107 @@
-var dataTypes = ['hash', 'tile', 'square', 'squarePlanner', 'squareCorners', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
+const settingKeys = ['tile', 'square', 'squarePlanner', 'squareCorners', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
+const cacheKeys = new Map([['tiles', 'ownTileCache'], ['activities', 'ownActivityCache']]);
+let ownRevision;
+let ownAccountVersion = 0;
 
-var loadSettings = function (type, hasSharedProfile = false) {
-  chrome.storage.sync.get(null, function (result) {
-    if (type === 'all' && !result.hash && !hasSharedProfile) {
-      alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
-    }
+function sendData(key, value) {
+  window.postMessage({from: 'statshunters', key, value}, '*');
+}
 
-    if (type == 'all') {
-      dataTypes.forEach(function (type) {
-        sendData(type, result[type])
-      });
-    }
+function publishOwnAccount({configured, revision}) {
+  if (ownAccountVersion !== 0 && ownRevision === revision) return;
+  ownRevision = revision;
+  sendData('ownAccount', {configured, version: ++ownAccountVersion});
+}
 
-    if (['all', 'filters'].includes(type)) {
-      var types = [];
-      Object.keys(result).forEach(function (res) {
-        if (res.startsWith('types_') && result[res]) {
-          types.push(res.replace('types_', ''));
-        }
-      })
-      var filters = {
-        types: types,
-        dateFrom: result['dateFrom'],
-        dateTo: result['dateTo']
-      }
-      sendData('filters', filters)
-    }
+function sendFilters(settings) {
+  sendData('filters', {
+    types: Object.keys(settings).filter(key => key.startsWith('types_') && settings[key]).map(key => key.slice(6)),
+    dateFrom: settings.dateFrom,
+    dateTo: settings.dateTo,
   });
 }
 
-/**
- * Because of CORS in some websites it is not allowed to call
- * the StatsHunters API in the site.
- *
- * So we push data from the injected script to the content-script
- * and from the content-script to the background script.
- *
- * The call to StatsHunters is then done in the background script
- * and the data is pushed back to here and back to the injected script
- */
+window.addEventListener('message', async event => {
+  const message = event.data;
+  if (event.source !== window || message?.from !== 'statshunters' ||
+      message.accountVersion !== ownAccountVersion || !ownRevision) return;
 
-window.addEventListener('message', (event) => {
-  if (event.source === window && event.data?.from === 'statshunters') {
-    if (event.data.payload) {
-      const ext = typeof browser !== "undefined" ? browser : chrome;
-      ext.runtime.sendMessage({from: 'statshunters', payload: event.data.payload})
-        .then(response => {
-          if (!response?.success) {
-            sendData('dataError', {endpoint: event.data.payload.endpoint});
-            return;
-          }
-
-          // When we fetch tiles we want to check if the square planner current square
-          // is the same as the square we get back. If not we want to store the new square
-          if (event.data.payload.endpoint == 'tiles') {
-            chrome.storage.sync.get('squareCorners', function (result) {
-              if (result !== null && result !== undefined) {
-                var obj = {'cur': response.data.square};
-                if (changed('squareCorners', result.squareCorners, obj)) {
-                  chrome.storage.sync.set({'squareCorners' : obj})
-                }
-              }
-            })
-          }
-
-          sendData('data', {endpoint: event.data.payload.endpoint, data: response.data})
-        })
-        .catch(err => {
-          console.error("Error sending message:", err);
-        });
-      return;
-    }
-
-    // Handle local storage cache operations
-    const ext = typeof browser !== "undefined" ? browser : chrome;
-    const cacheKey = event.data.cacheKey;
-    if (['getCached', 'setCached'].includes(event.data.type) &&
-        (typeof cacheKey !== 'string' || !/^sth-(tiles|activities)-/.test(cacheKey))) return;
-    if (event.data.type === 'getCached') {
-      ext.storage.local.get(cacheKey, function (result) {
-        sendData('cachedData', { cacheKey: cacheKey, data: result[cacheKey] || null });
-      });
-      return;
-    }
-    if (event.data.type === 'setCached') {
-      var obj = {};
-      obj[event.data.cacheKey] = event.data.data;
-      ext.storage.local.set(obj);
-      return;
-    }
-    if (event.data.type === 'clearCache') {
-      ext.storage.local.remove(['sth-tiles-' + event.data.hash, 'sth-activities-' + event.data.hash]);
-      return;
-    }
-
-    // Handle storage.sync.set requests
-    if (event.data.key && typeof event.data.value !== "undefined") {
-      // Only store known keys for safety
-      if (dataTypes.includes(event.data.key)) {
-        let obj = {};
-        obj[event.data.key] = event.data.value;
-        chrome.storage.sync.set(obj);
+  const version = ownAccountVersion;
+  if (message.payload) {
+    const {endpoint, data} = message.payload;
+    try {
+      const response = await browser.runtime.sendMessage({from: 'statshunters', endpoint, data});
+      if (version !== ownAccountVersion) return;
+      if (!response?.success) {
+        sendData('dataError', {endpoint});
+        return;
       }
-    }
-  }
-});
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  sendData(message.key, message.value)
-  return true
-});
-
-// Listen for storage changes
-chrome.storage.onChanged.addListener(function (changes, namespace) {
-  if (namespace === 'local') {
-    if (changes.sharedProfile) sendData('sharedTiles', changes.sharedProfile.newValue?.tiles ?? []);
-    return;
-  }
-  if (namespace !== 'sync') return;
-  var updateTypes = false;
-  for (const key in changes) {
-    if (changed(key, changes[key].newValue, changes[key].oldValue)) {
-      if (key.startsWith('types_') || key.startsWith('date')) {
-        updateTypes = true;
-      } else {
-        var storageChange = changes[key];
-        sendData(key, storageChange.newValue)
-      }
-    }
-  }
-  if (updateTypes) {
-    loadSettings('filters');
-  }
-});
-
-var changed = function (type, newValue, oldValue) {
-  if (type == 'squareCorners' && newValue && oldValue) {
-    if (newValue.hasOwnProperty('cur')) {
-      if (oldValue.hasOwnProperty('cur')) {
-        if (newValue.cur.x1 == oldValue.cur.x1 && newValue.cur.y1 == oldValue.cur.y1 && newValue.cur.x2 == oldValue.cur.x2 && newValue.cur.y2 == oldValue.cur.y2) {
-          return false
+      if (endpoint === 'tiles' && response.data.square) {
+        const {squareCorners} = await browser.storage.sync.get('squareCorners');
+        if (version !== ownAccountVersion) return;
+        const square = response.data.square;
+        const current = squareCorners?.cur;
+        if (!current || ['x1', 'y1', 'x2', 'y2'].some(key => current[key] !== square[key])) {
+          await browser.storage.sync.set({squareCorners: {cur: square}});
         }
       }
+      if (version === ownAccountVersion) sendData('data', {endpoint, data: response.data});
+    } catch {
+      if (version === ownAccountVersion) sendData('dataError', {endpoint});
     }
-    return true;
+    return;
   }
-  return newValue !== oldValue;
-}
 
-var sendData = function (key, value) {
-  window.postMessage({ from: 'statshunters', key: key, value: value }, "*");
-}
+  const key = cacheKeys.get(message.cacheKey);
+  if (message.type === 'getCached' && key) {
+    const cached = (await browser.storage.local.get(key))[key];
+    if (version === ownAccountVersion) {
+      sendData('cachedData', {cacheKey: message.cacheKey, data: cached?.revision === ownRevision ? cached.data : null});
+    }
+  } else if (message.type === 'setCached' && key) {
+    await browser.storage.local.set({[key]: {revision: ownRevision, data: message.data}});
+  } else if (message.type === 'clearCache') {
+    await browser.storage.local.remove(Array.from(cacheKeys.values()));
+  }
+});
 
-var init = function () {
-  var s = document.createElement('script');
-  s.src = chrome.runtime.getURL('statshuntersRouteOverlay.js');
-  (document.head || document.documentElement).appendChild(s);
-  s.onload = async function () {
-    sendData('host', statshuntersHost)
-    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
-    if (sharedProfile) sendData('sharedTiles', sharedProfile.tiles);
-    loadSettings('all', Boolean(sharedProfile));
-    s.parentNode.removeChild(s);
-  };
-}
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (sender.url === browser.runtime.getURL('options.html') &&
+      message.key === 'refresh' && ['cache', 'colors'].includes(message.value)) {
+    sendData('refresh', message.value);
+  }
+});
 
-init();
+browser.storage.onChanged.addListener(async (changes, area) => {
+  if (area === 'local') {
+    if (changes.sharedProfile) sendData('sharedTiles', changes.sharedProfile.newValue?.tiles ?? []);
+    if (changes.ownAccount) publishOwnAccount(await browser.runtime.sendMessage({type: 'ownAccountReady'}));
+    return;
+  }
+  if (area !== 'sync') return;
+  for (const key of settingKeys) {
+    if (changes[key]) sendData(key, changes[key].newValue);
+  }
+  if (Object.keys(changes).some(key => key.startsWith('types_') || key === 'dateFrom' || key === 'dateTo')) {
+    sendFilters(await browser.storage.sync.get(null));
+  }
+});
+
+const overlay = document.createElement('script');
+overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
+overlay.onload = async () => {
+  overlay.remove();
+  const [settings, account, {sharedProfile}] = await Promise.all([
+    browser.storage.sync.get(null),
+    browser.runtime.sendMessage({type: 'ownAccountReady'}),
+    browser.storage.local.get('sharedProfile'),
+  ]);
+  if (!account.configured && !sharedProfile) {
+    alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
+  }
+  for (const key of settingKeys) sendData(key, settings[key]);
+  sendFilters(settings);
+  if (sharedProfile) sendData('sharedTiles', sharedProfile.tiles);
+  publishOwnAccount(account);
+};
+(document.head || document.documentElement).appendChild(overlay);
