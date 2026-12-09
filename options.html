@@ -80,7 +80,31 @@
         height: 24px;
         flex: 0 0 28px;
         padding: 0;
+        margin: 0;
+        border: 1px solid #626262;
+        border-radius: 4px;
+        outline: revert;
         cursor: pointer;
+      }
+
+      .profile-color-editor {
+        margin: 6px 0;
+      }
+
+      .color-presets,
+      .color-custom {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .color-custom {
+        margin-top: 6px;
+      }
+
+      .color-custom input[type="text"] {
+        width: 7ch;
       }
 
       .profile-label {
@@ -546,12 +570,7 @@
             <p id="shared-status" role="status" hidden></p>
             <div id="shared-view-controls" hidden>
               <ul id="shared-list" aria-label="Tile profiles">
-                <li id="own-profile-row">
-                  <div class="profile-row">
-                    <span class="profile-label">You</span>
-                    <input type="color" id="own-color" class="profile-color" aria-label="Your map color" title="Your map color" />
-                  </div>
-                </li>
+                <li id="own-profile-row"></li>
               </ul>
               <details id="add-friend">
                 <summary id="add-friend-toggle">Add friend</summary>

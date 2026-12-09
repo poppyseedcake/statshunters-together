@@ -10,7 +10,10 @@ const mapMode = document.getElementById('map-mode');
 const sharedViewToggle = document.getElementById('shared-view-toggle');
 const sharedViewControls = document.getElementById('shared-view-controls');
 const ownProfileRow = document.getElementById('own-profile-row');
-const ownColor = document.getElementById('own-color');
+const colorPresets = [
+  ['Blue', '#1558D6'], ['Green', '#00835A'], ['Purple', '#8A3EB4'],
+  ['Orange', '#C94B0A'], ['Teal', '#00798A'], ['Pink', '#B92C74'],
+];
 const modeHints = {
   individual: 'Inset colors show where profiles overlap.',
   'missing-all': 'Amber: no selected profile has visited these tiles.',
@@ -18,13 +21,17 @@ const modeHints = {
   'visited-all': 'Green: every selected profile has visited these tiles.',
 };
 let currentMode = 'individual';
-let currentView = {enabled: false, ownColor: ownColor.value};
+let currentView = {enabled: false, ownColor: '#C94B0A'};
 let profiles = [];
 
 function renderSharedView() {
   sharedViewToggle.checked = currentView.enabled;
   sharedViewControls.hidden = !currentView.enabled;
-  ownColor.value = currentView.ownColor;
+  const label = document.createElement('span');
+  label.className = 'profile-label';
+  label.textContent = 'You';
+  renderColorRow(ownProfileRow, label, 'own-color', 'your tiles', currentView.ownColor,
+    color => updateSharedView('own-color', {color}));
 }
 
 function renderMapMode() {
@@ -39,6 +46,80 @@ function showSharedStatus(message, isError = false) {
   sharedStatus.toggleAttribute('data-error', isError);
 }
 
+function renderColorRow(row, label, id, name, value, applyColor) {
+  const heading = document.createElement('div');
+  heading.className = 'profile-row';
+  const opener = document.createElement('button');
+  opener.type = 'button';
+  opener.id = id;
+  opener.className = 'profile-color';
+  opener.style.backgroundColor = value;
+  opener.setAttribute('aria-label', `Change color for ${name}`);
+  opener.title = `Change color for ${name}`;
+  opener.setAttribute('aria-expanded', 'false');
+  opener.setAttribute('aria-controls', `${id}-editor`);
+  heading.append(label, opener);
+
+  const editor = document.createElement('form');
+  editor.id = `${id}-editor`;
+  editor.className = 'profile-color-editor';
+  editor.hidden = true;
+  const presets = document.createElement('div');
+  presets.className = 'color-presets';
+  const custom = document.createElement('label');
+  custom.className = 'color-custom';
+  custom.append('Hex');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.required = true;
+  input.maxLength = 7;
+  input.pattern = '#?[0-9a-fA-F]{6}';
+  input.title = 'Enter a six-digit hex color';
+  input.value = value;
+  input.spellcheck = false;
+  const apply = document.createElement('input');
+  apply.type = 'submit';
+  apply.value = 'Apply';
+  custom.append(input);
+  const customRow = document.createElement('div');
+  customRow.className = 'color-custom';
+  customRow.append(custom, apply);
+
+  function setOpen(open) {
+    editor.hidden = !open;
+    opener.setAttribute('aria-expanded', String(open));
+  }
+  function commit(color) {
+    setOpen(false);
+    opener.focus();
+    applyColor(color);
+  }
+  for (const [label, color] of colorPresets) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'profile-color';
+    swatch.style.backgroundColor = color;
+    swatch.setAttribute('aria-label', label);
+    swatch.title = label;
+    swatch.addEventListener('click', () => commit(color));
+    presets.append(swatch);
+  }
+  opener.addEventListener('click', () => setOpen(editor.hidden));
+  editor.addEventListener('submit', event => {
+    event.preventDefault();
+    commit(`#${input.value.replace(/^#/, '')}`);
+  });
+  editor.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      setOpen(false);
+      opener.focus();
+    }
+  });
+  editor.append(presets, customRow);
+  row.replaceChildren(heading, editor);
+}
+
 function renderSharedProfiles() {
   sharedList.replaceChildren(ownProfileRow, ...profiles.map(profile => {
     const row = document.createElement('li');
@@ -50,24 +131,15 @@ function renderSharedProfiles() {
     checkbox.id = `profile-${profile.id}`;
     checkbox.addEventListener('change', () => runSharedAction('toggle', {id: profile.id, enabled: checkbox.checked}));
     label.append(checkbox, profile.name);
-    const color = document.createElement('input');
-    color.type = 'color';
-    color.className = 'profile-color';
-    color.id = `color-${profile.id}`;
-    color.value = profile.color;
-    color.setAttribute('aria-label', `Map color for ${profile.name}`);
-    color.title = `Map color for ${profile.name}`;
-    color.addEventListener('change', () => runSharedAction('color', {id: profile.id, color: color.value}));
-    const heading = document.createElement('div');
-    heading.className = 'profile-row';
-    heading.append(label, color);
+    renderColorRow(row, label, `color-${profile.id}`, profile.name, profile.color,
+      color => runSharedAction('color', {id: profile.id, color}));
 
     const details = document.createElement('p');
     details.className = 'profile-details';
     const count = profile.count === 1 ? '1 tile' : `${profile.count.toLocaleString()} tiles`;
     const updated = new Date(profile.updatedAt).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'});
     details.textContent = `${count} · Updated ${updated}`;
-    row.append(heading, details);
+    row.append(details);
     for (const [action, title] of [['refresh', 'Refresh'], ['remove', 'Remove']]) {
       const button = document.createElement('input');
       button.type = 'button';
@@ -110,7 +182,7 @@ async function loadRouteSummary() {
 }
 
 async function runSharedAction(action, details = {}) {
-  const controls = [...friendsContent.querySelectorAll('input:not([name="map-mode"], #shared-view-toggle, #own-color)')];
+  const controls = [...friendsContent.querySelectorAll('input:not([name="map-mode"], #shared-view-toggle), button')].filter(control => !ownProfileRow.contains(control));
   const focused = document.activeElement?.id;
   controls.forEach(control => { control.disabled = true; });
   if (action === 'add' || action === 'refresh') showSharedStatus('Loading shared tiles…');
@@ -171,7 +243,9 @@ mapMode.addEventListener('change', async event => {
 });
 
 async function updateSharedView(action, details) {
-  sharedViewToggle.disabled = ownColor.disabled = true;
+  const focusedColor = action === 'own-color';
+  sharedViewToggle.disabled = true;
+  ownProfileRow.querySelectorAll('button, input').forEach(control => { control.disabled = true; });
   try {
     const result = await browser.runtime.sendMessage({sharedProfile: action, ...details});
     if (result.error) {
@@ -184,12 +258,12 @@ async function updateSharedView(action, details) {
     showSharedStatus('Could not update the shared view. Try again.', true);
   } finally {
     renderSharedView();
-    sharedViewToggle.disabled = ownColor.disabled = false;
+    sharedViewToggle.disabled = false;
+    if (focusedColor) document.getElementById('own-color').focus();
     if (action === 'visibility') sharedViewToggle.focus();
     loadRouteSummary();
   }
 }
 
 sharedViewToggle.addEventListener('change', () => updateSharedView('visibility', {enabled: sharedViewToggle.checked}));
-ownColor.addEventListener('change', () => updateSharedView('own-color', {color: ownColor.value}));
 runSharedAction('status');
