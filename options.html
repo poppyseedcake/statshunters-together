@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
   <head>
+    <meta charset="utf-8" />
     <title>SH Together</title>
     <style>
       body {
@@ -34,6 +35,21 @@
 
       .main input.hash {
         width: 220px;
+      }
+
+      #shared-link {
+        box-sizing: border-box;
+        display: block;
+        margin: 4px 0 8px;
+        width: 100%;
+      }
+
+      #shared-status {
+        margin: 0 0 8px;
+      }
+
+      #shared-status[data-error] {
+        color: #a52218;
       }
 
       .main .block .header {
@@ -414,6 +430,17 @@
             <input type="button" value="save" id="save" />
           </div>
         </div>
+        <div class="block">
+          <div class="header" id="shared-heading">Friend's tiles</div>
+          <form class="content" id="shared-profile" aria-labelledby="shared-heading">
+            <label for="shared-link">StatsHunters share link</label>
+            <input id="shared-link" type="url" placeholder="https://www.statshunters.com/share/…" required />
+            <p id="shared-status" role="status" tabindex="-1" hidden></p>
+            <input type="submit" id="shared-save" value="Load blue tiles" />
+            <input type="button" id="shared-refresh" value="Refresh" hidden />
+            <input type="button" id="shared-remove" value="Remove" hidden />
+          </form>
+        </div>
         <div id="footer">
           <div id="version"></div>
           <div id="reload-cache">Reload data</div>
@@ -424,4 +451,5 @@
   </body>
   <script src="config.js"></script>
   <script src="options.js"></script>
+  <script src="sharedProfileOptions.js"></script>
 </html>

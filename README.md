@@ -3,9 +3,19 @@
 ![SH Together logo](assets/sh-together-logo.png)
 
 SH Together is an independent Firefox extension based on StatsHunters. It uses
-the StatsHunters 3.4.5 single-profile tile overlay and its full list of supported
+the StatsHunters 3.4.5 tile overlay and its full list of supported
 route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
-Mapy.com, and GPX Studio. Comparing shared profiles is the next stage of development.
+Mapy.com, and GPX Studio.
+
+## Add a friend's tiles
+
+In **Friend's tiles**, paste a StatsHunters Share Link with the heatmap enabled,
+then select **Load blue tiles**. The first import reads the shared activity
+pages and may take a moment. The popup shows the tile count and the last
+successful import. **Refresh** fetches the latest tiles and **Remove** clears
+the saved link and tiles. The extension stores the share code and tile
+coordinates locally. Only the coordinates needed to render the overlay are
+sent to the planner script.
 
 ## Local development
 
