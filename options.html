@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        line-height: 18px;
+      }
+
+      button {
+        height: 30px;
+        width: 30px;
+        outline: none;
+        margin: 10px;
+      }
+
+      .main {
+        font-family: Roboto, Arial;
+        font-size: 12px;
+        width: 250px;
+        max-width: 700px;
+        margin: 0 auto;
+      }
+
+      .main .header {
+        text-align: center;
+      }
+
+      .main .text {
+        margin: 8px;
+      }
+
+      .main input.hash {
+        width: 220px;
+      }
+
+      .main .block .header {
+        font-weight: bold;
+        background-color: #eee;
+        border-bottom: solid 1px #aaa;
+        cursor: pointer;
+        line-height: 25px;
+      }
+
+      .main .block .content {
+        padding: 8px;
+      }
+
+      .main .input .slider div {
+        float: left;
+      }
+
+      .main .input .slider div.opacity-text {
+        line-height: 20px;
+      }
+
+      .main .bottom {
+        margin-top: 8px;
+        margin-left: 8px;
+      }
+
+      .dateFilter {
+        margin-left: 20px;
+        margin-bottom: 10px;
+      }
+
+      .clear {
+        clear: both;
+      }
+
+      #footer div {
+        float: right;
+        color: #aaa;
+        margin-right: 5px;
+      }
+      #footer #clear,
+      #footer #reload-cache {
+        cursor: pointer;
+        text-decoration: underline;
+      }
+    </style>
+    <style>
+      .button {
+        --key-text-color: #6c757a;
+        border: 0px;
+        border-radius: 50%;
+        color: var(--key-text-color);
+        cursor: pointer;
+        height: 2em;
+        width: 2em;
+        padding: 0em;
+        margin: 0 0.2em;
+        font-weight: bold;
+        font-size: 1em;
+        /* min-width: 1em; */
+        line-height: 0.5em;
+        /* user-select: none; */
+      }
+      .resizeButtons {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.5em;
+      }
+      .row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: center;
+        gap: 2.5em;
+      }
+      .row .left {
+        display: flex;
+        align-items: left;
+        gap: 0em;
+      }
+      .row .right {
+        display: flex;
+        align-items: right;
+        gap: 0em;
+      }
+      .row .middle {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        margin: 0.5em;
+      }
+      .middleRow {
+        display: flex;
+        flex-direction: row;
+        justify-content: center;
+        gap: 0em;
+      }
+      .resizeButtons .info {
+        font-family: sans-serif;
+        font-size: small;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+      .tooltip {
+        position: relative;
+        display: inline-block;
+      }
+
+      .tooltip .tooltiptext {
+        display: none;
+        width: 84px;
+        background-color: black;
+        color: #fff;
+        text-align: center;
+        border-radius: 6px;
+        padding: 5px 0;
+        position: absolute;
+        z-index: 1;
+        bottom: -125%;
+        left: 50%;
+        margin-left: -42px;
+      }
+
+      .tooltip:hover .tooltiptext {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="main">
+      <div class="header">
+        <h2>StatsHunters</h2>
+      </div>
+      <div class="text">
+        The StatsHunters browser extension will show your tiles on the following
+        route builders:
+        <a href="https://www.strava.com/routes/new" target="_blank">Strava</a>,
+        <a href="https://ridewithgps.com/routes/new" target="_blank">RWGPS</a>,
+        <a href="https://brouter.de/brouter-web/" target="_blank">Brouter</a>,
+        <a href="https://www.komoot.com" target="_blank">Komoot</a>,
+        <a href="https://en.mapy.cz" target="_blank">Mapy</a>,
+        <a href="https://connect.garmin.com/modern" target="_blank">Garmin</a>,
+        <a href="https://dashboard.hammerhead.io/" target="_blank">Hammerhead</a
+        >, <a href="https://cycle.travel/" target="_blank">Cycle.Travel</a>,
+        <a href="https://web.locusmap.app/" target="_blank">LocusMap</a>,
+        <a href="https://dynamic.watch" target="_blank">Dynamic.watch</a>,
+        <a href="https://mapa-turystyczna.pl" target="_blank">Mapa</a>,
+        <a href="https://www.alltrails.com" target="_blank">Alltrails</a>,
+        <a href="https://www.openrunner.com" target="_blank">Openrunner</a>,
+        <a href="https://www.outdooractive.com" target="_blank">Outdooractive</a>,
+        <a href="https://gpx.studio" target="_blank">GPX Studio</a>,
+        <a href="https://www.veloplanner.com" target="_blank">Veloplanner</a>,
+        <a href="https://www.gaiagps.com" target="_blank">GaiaGPS</a>,
+        <a href="https://www.plotaroute.com" target="_blank">Plotaroute</a>,
+        <a href="https://trailmap.guide" target="_blank">Trailmap</a>,
+        <a href="https://judise.nl" target="_blank">Judise</a>,
+        <a href="https://www.applepicycle.com" target="_blank">ApplePicycle</a>,
+        <a href="https://geovelo.app" target="_blank">Geovelo</a>.
+        <br /><br />
+      </div>
+      <div>
+        <div class="block" id="display">
+          <div class="header" id="displayheader">Display Settings</div>
+          <div class="content" id="displaycontent" style="display: none">
+            <div>
+              <input type="checkbox" id="disable" />
+              <label for="disable">Hide all</label>
+            </div>
+            <div>
+              <strong>Tiles</strong>
+            </div>
+            <div>
+              <input type="checkbox" id="tile" />
+              <label for="tile">Show tiles</label>
+            </div>
+            <div>
+              <input type="checkbox" id="square" />
+              <label for="square">Show square</label>
+            </div>
+            <div>
+              <input type="checkbox" id="maxCluster" />
+              <label for="maxCluster">Show max cluster</label>
+            </div>
+            <div>
+              <input type="checkbox" id="cluster" />
+              <label for="cluster">Show cluster</label>
+            </div>
+            <div>
+              <input type="checkbox" id="routeTile" />
+              <label for="routeTile">Show routes</label>
+            </div>
+            <div>
+              <input type="checkbox" id="newTile" />
+              <label for="newTile">Show new route</label>
+            </div>
+            <div>
+              <input type="checkbox" id="grid" />
+              <label for="grid">Show grid</label>
+            </div>
+            <div>
+              <input type="checkbox" id="showTilesAsOutline" />
+              <label for="showTilesAsOutline">Show tiles as outline</label>
+            </div>
+            <div>
+              <strong>Other</strong>
+            </div>
+            <div>
+              <input type="checkbox" id="activities" />
+              <label for="activities">Show activities</label>
+            </div>
+            <div>
+              <input type="checkbox" id="badges" />
+              <label for="badges">Show badges</label>
+            </div>
+            <div>
+              <strong>General</strong>
+            </div>
+            <div class="slider">
+              <div>
+                <input
+                  type="range"
+                  id="opacity"
+                  min="1"
+                  max="20"
+                  steps="1"
+                  style="width: 100px"
+                />
+              </div>
+              <div class="opacity-text">
+                Opacity factor (<span id="opacity-value"></span>%)
+              </div>
+            </div>
+            <div class="clear"></div>
+            <div>
+              <a href="#" id="refresh-color">Reload colors</a>
+            </div>
+          </div>
+        </div>
+        <div class="block" id="types">
+          <div class="header" id="typesheader">Filter by Type</div>
+          <div class="content" id="typescontent" style="display: none"></div>
+        </div>
+        <div class="block" id="date">
+          <div class="header" id="dateheader">Filter by Date</div>
+          <div class="content" id="datecontent" style="display: none">
+            <div>
+              <div>
+                <input type="checkbox" id="dateFromToggle" />
+                <label for="dateFromToggle">From filter</label>
+              </div>
+              <div id="dateFromFilter" class="dateFilter" style="display: none">
+                <select id="dateFromDay"></select>
+                <select id="dateFromMonth">
+                  <option value="1" selected>January</option>
+                  <option value="2">February</option>
+                  <option value="3">March</option>
+                  <option value="4">April</option>
+                  <option value="5">May</option>
+                  <option value="6">June</option>
+                  <option value="7">July</option>
+                  <option value="8">August</option>
+                  <option value="9">September</option>
+                  <option value="10">October</option>
+                  <option value="11">November</option>
+                  <option value="12">December</option>
+                </select>
+                <select id="dateFromYear"></select>
+              </div>
+            </div>
+            <div>
+              <div>
+                <input type="checkbox" id="dateToToggle" />
+                <label for="dateToToggle">To filter</label>
+              </div>
+              <div id="dateToFilter" class="dateFilter" style="display: none">
+                <select id="dateToDay"></select>
+                <select id="dateToMonth">
+                  <option value="1" selected>January</option>
+                  <option value="2">February</option>
+                  <option value="3">March</option>
+                  <option value="4">April</option>
+                  <option value="5">May</option>
+                  <option value="6">June</option>
+                  <option value="7">July</option>
+                  <option value="8">August</option>
+                  <option value="9">September</option>
+                  <option value="10">October</option>
+                  <option value="11">November</option>
+                  <option value="12">December</option>
+                </select>
+                <select id="dateToYear"></select>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="block" id="planner">
+          <div class="header" id="plannerheader">Square Planner</div>
+          <div class="content" id="plannercontent" style="display: none">
+            <div>
+              <div>
+                <input type="checkbox" id="squarePlanner" />
+                <label for="squarePlanner">Show square planner</label>
+              </div>
+              <br />
+              <div
+                class="resizeButtons"
+                id="resizeButtons"
+                style="display: block"
+              >
+                <!-- First row -->
+                <div class="row">
+                  <div class="left">
+                    <button class="button" id="plusNW">&plus;</button>
+                    <button class="button" id="minNW">&minus;</button>
+                  </div>
+                  <div class="middle">
+                    <button class="button" id="squareUp">&#11205;</button>
+                  </div>
+                  <div class="right">
+                    <button class="button" id="plusNE">&plus;</button>
+                    <button class="button" id="minNE">&minus;</button>
+                  </div>
+                </div>
+                <!-- Second row -->
+                <div class="middleRow">
+                  <button class="button" id="squareLeft">&#11207;</button>
+                  <div class="tooltip">
+                    <span class="tooltiptext">Reset square</span>
+                    <button class="button" id="squareReset">&#9635;</button>
+                  </div>
+                  <button class="button" id="squareRight">&#11208;</button>
+                </div>
+                <!-- Third row -->
+                <div class="row">
+                  <div class="left">
+                    <button class="button" id="plusSW">&plus;</button>
+                    <button class="button" id="minSW">&minus;</button>
+                  </div>
+                  <div class="middle">
+                    <button class="button" id="squareDown">&#11206;</button>
+                  </div>
+                  <div class="right">
+                    <button class="button" id="plusSE">&plus;</button>
+                    <button class="button" id="minSE">&minus;</button>
+                  </div>
+                </div>
+                <!-- Info section -->
+                <div class="info" style="margin-top: 1em">
+                  Current max square:
+                  <span id="currentSquare"></span>
+                </div>
+                <div class="info">
+                  New square size:
+                  <span id="newSquare"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="block" id="api">
+          <div class="header" id="apiheader">API Settings</div>
+          <div class="content" id="apicontent">
+            <div class="info">
+              To be able to load your personal tiles from StatsHunters it needs to authenticate you.<br /><br />Get your personal API-code from the <a href="https://www.statshunters.com/settings" target="_blank">settings page</a> and copy/paste the code below and click 'save'. <br /><br />
+            </div>
+            API-Code:
+            <input
+              class="hash"
+              id="hash"
+              type="text"
+              placeholder="85569034ac45"
+            /><br /><br />
+            <input type="button" value="save" id="save" />
+          </div>
+        </div>
+        <div id="footer">
+          <div id="version"></div>
+          <div id="reload-cache">Reload data</div>
+          <div id="clear">Reset</div>
+        </div>
+      </div>
+    </div>
+  </body>
+  <script src="config.js"></script>
+  <script src="options.js"></script>
+</html>
