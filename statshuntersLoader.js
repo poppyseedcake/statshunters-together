@@ -1,8 +1,8 @@
 var dataTypes = ['hash', 'tile', 'square', 'squarePlanner', 'squareCorners', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
 
-var loadSettings = function (type) {
+var loadSettings = function (type, hasSharedProfile = false) {
   chrome.storage.sync.get(null, function (result) {
-    if (result.hash == null || result.hash == '') {
+    if (type === 'all' && !result.hash && !hasSharedProfile) {
       alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
     }
 
@@ -41,12 +41,13 @@ var loadSettings = function (type) {
  */
 
 window.addEventListener('message', (event) => {
-  if (event.data.from == 'statshunters') {
+  if (event.source === window && event.data?.from === 'statshunters') {
     if (event.data.payload) {
       const ext = typeof browser !== "undefined" ? browser : chrome;
-      ext.runtime.sendMessage(event.data)
+      ext.runtime.sendMessage({from: 'statshunters', payload: event.data.payload})
         .then(response => {
-          if (!response) {
+          if (!response?.success) {
+            sendData('dataError', {endpoint: event.data.payload.endpoint});
             return;
           }
 
@@ -63,11 +64,6 @@ window.addEventListener('message', (event) => {
             })
           }
 
-          if (!response.success) {
-            console.error('SH loader: endpoint failed', event.data.payload.endpoint, response.status);
-            sendData('dataError', { endpoint: event.data.payload.endpoint });
-            return;
-          }
           sendData('data', {endpoint: event.data.payload.endpoint, data: response.data})
         })
         .catch(err => {
@@ -78,8 +74,10 @@ window.addEventListener('message', (event) => {
 
     // Handle local storage cache operations
     const ext = typeof browser !== "undefined" ? browser : chrome;
+    const cacheKey = event.data.cacheKey;
+    if (['getCached', 'setCached'].includes(event.data.type) &&
+        (typeof cacheKey !== 'string' || !/^sth-(tiles|activities)-/.test(cacheKey))) return;
     if (event.data.type === 'getCached') {
-      const cacheKey = event.data.cacheKey;
       ext.storage.local.get(cacheKey, function (result) {
         sendData('cachedData', { cacheKey: cacheKey, data: result[cacheKey] || null });
       });
@@ -92,12 +90,7 @@ window.addEventListener('message', (event) => {
       return;
     }
     if (event.data.type === 'clearCache') {
-      ext.storage.local.get(null, function (items) {
-        var keys = Object.keys(items).filter(function (k) { return k.startsWith('sth-' + event.data.hash); });
-        if (keys.length > 0) {
-          ext.storage.local.remove(keys);
-        }
-      });
+      ext.storage.local.remove(['sth-tiles-' + event.data.hash, 'sth-activities-' + event.data.hash]);
       return;
     }
 
@@ -120,8 +113,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Listen for storage changes
 chrome.storage.onChanged.addListener(function (changes, namespace) {
+  if (namespace === 'local') {
+    if (changes.sharedProfile) sendData('sharedTiles', changes.sharedProfile.newValue?.tiles ?? []);
+    return;
+  }
+  if (namespace !== 'sync') return;
   var updateTypes = false;
-  for (key in changes) {
+  for (const key in changes) {
     if (changed(key, changes[key].newValue, changes[key].oldValue)) {
       if (key.startsWith('types_') || key.startsWith('date')) {
         updateTypes = true;
@@ -158,9 +156,11 @@ var init = function () {
   var s = document.createElement('script');
   s.src = chrome.runtime.getURL('statshuntersRouteOverlay.js');
   (document.head || document.documentElement).appendChild(s);
-  s.onload = function () {
+  s.onload = async function () {
     sendData('host', statshuntersHost)
-    loadSettings('all');
+    const {sharedProfile} = await browser.storage.local.get('sharedProfile');
+    if (sharedProfile) sendData('sharedTiles', sharedProfile.tiles);
+    loadSettings('all', Boolean(sharedProfile));
     s.parentNode.removeChild(s);
   };
 }

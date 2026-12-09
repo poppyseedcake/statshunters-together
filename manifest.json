@@ -1,13 +1,16 @@
 {
   "name": "SH Together",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Show StatsHunters explorer tiles on supported route planners. Independent fork.",
   "manifest_version": 2,
   "permissions": [
-    "storage"
+    "storage",
+    "https://www.statshunters.com/*"
   ],
   "background": {
     "scripts": [
+      "config.js",
+      "sharedProfile.js",
       "background.js"
     ]
   },

@@ -42,6 +42,7 @@ var initAfterMapLoad = function () {
     drawAll();
   } else {
     getMeta();
+    drawSharedTiles();
   }
   getNewTiles();
 }
@@ -81,7 +82,7 @@ var initColors = function () {
 
 // check if the layer has a path
 var checkLayerForNewTilesKomoot = function (e) {
-  if (e.dataType !== 'source' || e.sourceId == 'square' || e.sourceId == 'tile' || e.sourceId == 'newTile' || e.sourceId == 'maxCluster') {
+  if (e.dataType !== 'source' || e.sourceId == 'square' || e.sourceId == 'tile' || e.sourceId == 'sharedTile' || e.sourceId == 'newTile' || e.sourceId == 'maxCluster') {
     return;
   }
   if (e.dataType == 'source' && e.sourceId.match(/^komoot_tour/)) {
@@ -1725,7 +1726,7 @@ var decode = function (encoded) {
 * Draw features on a layer
 */
 var draw = function (layer, features) {
-  if (!statshuntersTilesLoaded) {
+  if (!statshuntersTilesLoaded && layer !== 'sharedTile') {
     return;
   }
 
@@ -1889,7 +1890,21 @@ var drawAllWait = function () {
   drawType('square');
   drawType('routeTile');
   drawType('newTile');
+  drawSharedTiles();
   bringPathLayerToFront();
+}
+
+var drawSharedTiles = function () {
+  if (!statshuntersMapLoaded || !window.routeMap) return;
+  var layer = statshuntersTypes.sharedTile;
+  if (statshuntersDisable || statshuntersHiddenByPage || !layer.show) {
+    if (statshuntersLayers.sharedTile) removeLayerFromMap('sharedTile');
+    return;
+  }
+  var features = statshuntersShowTilesAsOutline
+    ? tilesToOutlineGeoJSON(layer.data) || []
+    : createFeatures(layer.data);
+  draw('sharedTile', features);
 }
 
 /**
@@ -2212,7 +2227,7 @@ var mapyWasmBridge = null;
 var mapyWasmWaitAttempts = 0;
 var mapyWasmGeometries = {};
 var mapyWasmFillData = {};
-var mapyWasmFillTypeOrder = ['routeTile', 'newTile', 'tile', 'cluster', 'maxCluster', 'square', 'badges'];
+var mapyWasmFillTypeOrder = ['routeTile', 'newTile', 'tile', 'cluster', 'maxCluster', 'square', 'sharedTile', 'badges'];
 var MAPY_WASM_LINE_TYPES = { grid: true, activities: true, squarePlanner: true };
 
 var mapyWasmCanvas = null;
@@ -3708,11 +3723,16 @@ var getData = function (endpoint, callback, data = {}) {
 
 // Add message event handler to handle options
 window.addEventListener('message', function (ev) {
-  if (ev.data.from !== 'statshunters') {
+  if (ev.data?.from !== 'statshunters') {
     return;
   }
 
   switch (ev.data.key) {
+    case 'sharedTiles':
+      statshuntersTypes.sharedTile.data = ev.data.value;
+      statshuntersTypes.sharedTile.show = ev.data.value.length > 0;
+      drawSharedTiles();
+      break;
     case 'data':
       window.callbacks[ev.data.value.endpoint](ev.data.value.data)
       break;
@@ -3934,6 +3954,14 @@ var statshuntersTypes = {
   tile: {
     color: '#FF0000',
     below: ['maxCluster', 'square'],
+    data: [],
+    show: false,
+    zindex: 13,
+    opacity: 0.3,
+  },
+  sharedTile: {
+    color: '#1558D6',
+    below: [],
     data: [],
     show: false,
     zindex: 13,
