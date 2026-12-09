@@ -69,10 +69,20 @@
       }
 
       .profile-row {
-        display: flex;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content auto;
         align-items: center;
-        justify-content: space-between;
-        gap: 8px;
+        gap: 4px;
+      }
+
+      .profile-stats {
+        font-variant-numeric: tabular-nums;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+
+      .profile-row > .profile-color {
+        grid-column: 3;
       }
 
       #shared-list .profile-color {
@@ -80,15 +90,135 @@
         height: 24px;
         flex: 0 0 28px;
         padding: 0;
+        margin: 0;
+        border: 1px solid #626262;
+        border-radius: 4px;
+        outline: revert;
         cursor: pointer;
+      }
+
+      .profile-color-editor {
+        margin: 6px 0;
+      }
+
+      #shared-list .color-plane {
+        display: block;
+        position: relative;
+        box-sizing: border-box;
+        width: 100%;
+        height: 96px;
+        margin: 8px 0 4px;
+        border: 1px solid #626262;
+        border-radius: 4px;
+        background: linear-gradient(transparent, #000), linear-gradient(to right, #fff, transparent), var(--picker-hue);
+        outline: revert;
+        cursor: crosshair;
+        touch-action: none;
+      }
+
+      .color-point {
+        position: absolute;
+        width: 10px;
+        height: 10px;
+        transform: translate(-50%, -50%);
+        border: 2px solid white;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px black;
+        pointer-events: none;
+      }
+
+      .color-hue {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .color-hue input {
+        flex: 1;
+        min-width: 0;
+        padding: 3px 0;
+      }
+
+      .color-hue input::-moz-range-track {
+        height: 8px;
+        border-radius: 4px;
+        background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red);
+      }
+
+      .color-presets,
+      .color-custom {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .color-custom-row {
+        margin-top: 6px;
+      }
+
+      .color-preview {
+        width: 18px;
+        height: 18px;
+        border: 1px solid #626262;
+        border-radius: 4px;
+      }
+
+      .color-custom input[type="text"] {
+        width: 7ch;
       }
 
       .profile-label {
         display: flex;
+        position: relative;
         align-items: center;
         gap: 5px;
         font-weight: bold;
+        min-width: 0;
+      }
+
+      .profile-label input {
+        flex: none;
+      }
+
+      .profile-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .profile-row:has(.profile-actions):is(:hover, :focus-within) .profile-stats {
+        display: none;
+      }
+
+      .profile-row:is(:hover, :focus-within) .profile-actions {
+        display: flex;
+        gap: 2px;
+      }
+
+      .profile-row:has(.profile-name[data-expanded]) .profile-actions:not(:focus-within) {
+        display: none;
+      }
+
+      .profile-name[data-expanded] {
         overflow-wrap: anywhere;
+        white-space: normal;
+      }
+
+      .profile-label[data-refreshed]:is(:hover, :focus-within)::after {
+        content: attr(data-refreshed);
+        position: absolute;
+        z-index: 1;
+        inset-block-start: 100%;
+        inset-inline-start: 0;
+        padding: 3px 6px;
+        border: 1px solid #aaa;
+        border-radius: 4px;
+        background: Canvas;
+        color: CanvasText;
+        font-weight: normal;
+        white-space: nowrap;
+        pointer-events: none;
       }
 
       #map-mode {
@@ -103,11 +233,6 @@
         align-items: baseline;
         gap: 5px;
         padding: 2px 0;
-      }
-
-      #map-mode-hint {
-        margin: 4px 0 0;
-        color: #535353;
       }
 
       #add-friend {
@@ -147,8 +272,33 @@
         display: none;
       }
 
-      .profile-details {
-        margin: 2px 0 4px;
+      .profile-actions {
+        display: none;
+      }
+
+      .profile-actions button {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        margin: 0;
+        padding: 0;
+        outline: revert;
+        border: 0;
+        border-radius: 4px;
+        background: Canvas;
+        color: CanvasText;
+        cursor: pointer;
+      }
+
+      .profile-actions button:hover {
+        background: color-mix(in srgb, CanvasText 10%, Canvas);
+      }
+
+      .profile-actions svg {
+        width: 16px;
+        height: 16px;
+        pointer-events: none;
       }
 
       #route-counts li {
@@ -546,12 +696,7 @@
             <p id="shared-status" role="status" hidden></p>
             <div id="shared-view-controls" hidden>
               <ul id="shared-list" aria-label="Tile profiles">
-                <li id="own-profile-row">
-                  <div class="profile-row">
-                    <span class="profile-label">You</span>
-                    <input type="color" id="own-color" class="profile-color" aria-label="Your map color" title="Your map color" />
-                  </div>
-                </li>
+                <li id="own-profile-row"></li>
               </ul>
               <details id="add-friend">
                 <summary id="add-friend-toggle">Add friend</summary>
@@ -563,14 +708,13 @@
                   <input type="submit" id="shared-save" value="Add" />
                 </form>
               </details>
-              <fieldset id="map-mode" aria-describedby="map-mode-hint" disabled>
+              <fieldset id="map-mode" disabled>
                 <legend>Map mode</legend>
                 <label><input type="radio" name="map-mode" value="individual" checked /> Individual colors</label>
                 <label><input type="radio" name="map-mode" value="missing-all" /> Missing for everyone</label>
                 <label><input type="radio" name="map-mode" value="missing-any" /> Missing for at least one person</label>
                 <label><input type="radio" name="map-mode" value="visited-all" /> Visited by everyone</label>
               </fieldset>
-              <p id="map-mode-hint"></p>
             </div>
           </div>
         </details>

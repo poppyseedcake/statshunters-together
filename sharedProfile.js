@@ -79,13 +79,32 @@ async function migrateSharedProfiles() {
 }
 
 function summarizeSharedProfiles(profiles, mode) {
-  return {mode: mode ?? 'individual', profiles: profiles.map(({id, name, color, enabled, tiles, updatedAt}) => ({
-    id, name, color, enabled, count: tiles.length, updatedAt,
+  return {mode: mode ?? 'individual', profiles: profiles.map(({id, name, color, enabled, tiles, maxSquare, updatedAt}) => ({
+    id, name, color, enabled, count: tiles.length, maxSquare: maxSquare ?? largestSharedSquare(tiles), updatedAt,
   }))};
 }
 
-function sharedViewSettings({sharedViewEnabled, sharedOwnColor}) {
-  return {enabled: sharedViewEnabled !== false, ownColor: sharedOwnColor || defaultOwnColor};
+function largestSharedSquare(tiles) {
+  const width = 16384;
+  const keys = tiles.map(([x, y]) => x * width + y).sort((a, b) => a - b);
+  // Store the side of the largest square ending at each visited tile.
+  const sides = new Map();
+  let largest = 0;
+  for (const key of keys) {
+    const above = key % width === 0 ? 0 : sides.get(key - 1) ?? 0;
+    const left = sides.get(key - width) ?? 0;
+    const diagonal = above && left ? sides.get(key - width - 1) ?? 0 : 0;
+    const side = 1 + Math.min(above, left, diagonal);
+    sides.set(key, side);
+    largest = Math.max(largest, side);
+  }
+  return largest;
+}
+
+const sharedViewKeys = ['sharedViewEnabled', 'sharedOwnEnabled', 'sharedOwnColor'];
+
+function sharedViewSettings({sharedViewEnabled, sharedOwnEnabled, sharedOwnColor}) {
+  return {enabled: sharedViewEnabled !== false, ownEnabled: sharedOwnEnabled !== false, ownColor: sharedOwnColor || defaultOwnColor};
 }
 
 async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
@@ -95,17 +114,18 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
     await browser.storage.local.set({sharedMapMode: mode});
     return {mode};
   }
-  if (action === 'visibility') {
-    await browser.storage.local.set({sharedViewEnabled: enabled === true});
-    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+  if (action === 'visibility' || action === 'own-visibility') {
+    const key = action === 'visibility' ? 'sharedViewEnabled' : 'sharedOwnEnabled';
+    await browser.storage.local.set({[key]: enabled === true});
+    return {view: sharedViewSettings(await browser.storage.local.get(sharedViewKeys))};
   }
   if (action === 'own-color') {
     if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
     await browser.storage.local.set({sharedOwnColor: color});
-    return {view: sharedViewSettings(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']))};
+    return {view: sharedViewSettings(await browser.storage.local.get(sharedViewKeys))};
   }
   if (action === 'status') {
-    const settings = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode', 'sharedViewEnabled', 'sharedOwnColor']);
+    const settings = await browser.storage.local.get(['sharedProfiles', 'sharedMapMode', ...sharedViewKeys]);
     return {...summarizeSharedProfiles(settings.sharedProfiles ?? [], settings.sharedMapMode), view: sharedViewSettings(settings)};
   }
   if (!['add', 'remove', 'refresh', 'toggle', 'color'].includes(action)) return {error: 'Unknown action.'};
@@ -125,7 +145,7 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
       const tiles = await fetchSharedTiles(code);
       sharedProfiles.push({
         id: crypto.randomUUID(), name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Friend ${number}`,
-        code, color, enabled: true, tiles, updatedAt: Date.now(),
+        code, color, enabled: true, tiles, maxSquare: largestSharedSquare(tiles), updatedAt: Date.now(),
       });
     } else {
       if (index < 0) return {error: 'This profile is no longer saved.'};
@@ -139,6 +159,7 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
         profile.color = color;
       } else {
         profile.tiles = await fetchSharedTiles(profile.code);
+        profile.maxSquare = largestSharedSquare(profile.tiles);
         profile.updatedAt = Date.now();
       }
     }

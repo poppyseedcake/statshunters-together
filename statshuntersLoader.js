@@ -1,5 +1,6 @@
 const settingKeys = ['tile', 'square', 'squarePlanner', 'squareCorners', 'maxCluster', 'cluster', 'routeTile', 'newTile', 'grid', 'showTilesAsOutline', 'opacity', 'disable', 'activities', 'badges'];
 const cacheKeys = new Map([['tiles', 'ownTileCache'], ['activities', 'ownActivityCache']]);
+const sharedViewKeys = ['sharedViewEnabled', 'sharedOwnEnabled', 'sharedOwnColor'];
 let ownRevision;
 let ownAccountVersion = 0;
 
@@ -65,8 +66,8 @@ window.addEventListener('message', async event => {
   }
 });
 
-function publishSharedView({sharedViewEnabled, sharedOwnColor}) {
-  sendData('sharedView', {enabled: sharedViewEnabled !== false, ownColor: sharedOwnColor});
+function publishSharedView({sharedViewEnabled, sharedOwnEnabled, sharedOwnColor}) {
+  sendData('sharedView', {enabled: sharedViewEnabled !== false, ownEnabled: sharedOwnEnabled !== false, ownColor: sharedOwnColor});
 }
 
 function publishSharedProfiles(profiles) {
@@ -101,8 +102,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
 browser.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local') {
-    if (changes.sharedViewEnabled || changes.sharedOwnColor) {
-      publishSharedView(await browser.storage.local.get(['sharedViewEnabled', 'sharedOwnColor']));
+    if (sharedViewKeys.some(key => changes[key])) {
+      publishSharedView(await browser.storage.local.get(sharedViewKeys));
     }
     if (changes.sharedMapMode) sendData('sharedMapMode', changes.sharedMapMode.newValue || 'individual');
     if (changes.sharedProfiles) publishSharedProfiles(changes.sharedProfiles.newValue ?? []);
@@ -125,7 +126,7 @@ overlay.onload = async () => {
   const [settings, account, sharedSettings] = await Promise.all([
     browser.storage.sync.get(null),
     browser.runtime.sendMessage({type: 'ownAccountReady'}),
-    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode', 'sharedViewEnabled', 'sharedOwnColor'])),
+    browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get(['sharedProfiles', 'sharedMapMode', ...sharedViewKeys])),
   ]);
   const {sharedProfiles = [], sharedMapMode = 'individual'} = sharedSettings;
   if (!account.configured && sharedProfiles.length === 0) {
