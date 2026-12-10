@@ -421,7 +421,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 runSharedAction('status');
 
-for (const id of ['friends-section', 'route-summary']) {
+for (const id of ['about-section', 'friends-section', 'route-summary']) {
   const section = document.getElementById(id);
   const key = `popup-open-${id}`;
   const open = localStorage.getItem(key);

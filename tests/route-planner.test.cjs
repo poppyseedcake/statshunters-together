@@ -191,21 +191,20 @@ test('popup remembers each collapsible section across reopenings', () => {
       document: {getElementById}, localStorage,
       browser: {storage: storage(), runtime: {sendMessage: () => new Promise(() => {})}},
     });
-    return ['friends-section', 'route-summary'].map(getElementById);
+    return ['about-section', 'friends-section', 'route-summary'].map(getElementById);
   }
-  const [friends, summary] = openPopup();
-  assert.equal(friends.open, true);
-  assert.equal(summary.open, true);
-  friends.open = false;
-  friends.dispatchEvent(new Event('toggle'));
-  summary.open = false;
-  summary.dispatchEvent(new Event('toggle'));
+  const sections = openPopup();
+  assert.deepEqual(sections.map(section => section.open), [true, true, true]);
+  for (const section of sections) {
+    section.open = false;
+    section.dispatchEvent(new Event('toggle'));
+  }
 
   const reopened = openPopup();
-  assert.deepEqual(reopened.map(section => section.open), [false, false]);
+  assert.deepEqual(reopened.map(section => section.open), [false, false, false]);
   reopened[0].open = true;
   reopened[0].dispatchEvent(new Event('toggle'));
-  assert.deepEqual(openPopup().map(section => section.open), [true, false]);
+  assert.deepEqual(openPopup().map(section => section.open), [true, false, false]);
 });
 
 test('popup can use global visibility without a personal account', () => {
