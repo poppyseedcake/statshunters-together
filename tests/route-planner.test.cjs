@@ -62,20 +62,25 @@ function background(store, produce) {
   return {send: (message, sender = popup) => handle(message, sender), calls};
 }
 
-function loader(store, sendMessage = async ({type}) => type === 'ownAccountReady' ? {configured: true, revision: 'original'} : null) {
+function loader(store, sendMessage = async ({type}) => type === 'ownAccountReady' ? {configured: true, revision: 'original'} : null, manifestVersion = 2) {
   const messages = [];
   const script = {remove() {}};
-  const windowListeners = {};
-  const window = {
-    addEventListener(type, fn) {windowListeners[type] = fn;},
+  const window = Object.assign(new EventTarget(), {
     postMessage: message => messages.push(copy(message)),
-  };
+  });
   context('statshuntersLoader.js', {
     window, alert() {},
     document: {createElement: () => script, head: {appendChild() {}}},
-    browser: {storage: store, runtime: {getURL: () => popup.url, sendMessage, onMessage: {addListener() {}}}},
+    browser: {storage: store, runtime: {
+      getURL: () => popup.url, getManifest: () => ({manifest_version: manifestVersion}), sendMessage,
+      onMessage: {addListener() {}},
+    }},
   });
-  return {messages, load: () => script.onload(), windowListeners, window};
+  return {
+    messages,
+    load: () => script.onload(),
+    receive: data => window.dispatchEvent(Object.assign(new Event('message'), {source: window, data})),
+  };
 }
 
 function overlay(type, map, globals = {}) {
@@ -92,6 +97,23 @@ function overlay(type, map, globals = {}) {
 
 const feature = (type, coordinates) => ({geometry: {type, coordinates}});
 const noop = () => {};
+
+test('Chrome waits for the main-world overlay and initializes it once', async () => {
+  const calls = [];
+  const tab = loader(storage(), async message => {
+    calls.push(message.type);
+    if (message.type === 'ownAccountReady') return {configured: true, revision: 'original'};
+  }, 3);
+  assert.deepEqual(tab.messages.map(({key}) => key), ['overlayReadyRequest']);
+  assert.deepEqual(calls, []);
+
+  const ready = {from: 'statshunters', type: 'overlayReady'};
+  tab.receive(ready);
+  tab.receive(ready);
+  await pause();
+  assert.deepEqual(calls, ['sharedProfilesReady', 'ownAccountReady']);
+  assert.equal(tab.messages.filter(({key}) => key === 'ownAccount').length, 1);
+});
 
 test('disabled friends are withheld on load, edits and toggle; enabling publishes selected friends', async () => {
   const profiles = [{id: 'selected', enabled: true, tiles: [[11, 12]], color: '#000000'}, {id: 'hidden', enabled: false, tiles: [[13, 14]]}];
@@ -184,7 +206,12 @@ test('popup remembers each collapsible section across reopenings', () => {
   function openPopup() {
     const elements = new Map();
     const getElementById = id => {
-      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), {open: true, querySelectorAll: () => []}));
+      if (!elements.has(id)) {
+        const summary = new EventTarget();
+        elements.set(id, Object.assign(new EventTarget(), {
+          open: true, querySelector: () => summary, querySelectorAll: () => [],
+        }));
+      }
       return elements.get(id);
     };
     context('sharedProfileOptions.js', {
@@ -196,8 +223,8 @@ test('popup remembers each collapsible section across reopenings', () => {
   const sections = openPopup();
   assert.deepEqual(sections.map(section => section.open), [true, true, true]);
   for (const section of sections) {
+    section.querySelector('summary').dispatchEvent(new Event('click'));
     section.open = false;
-    section.dispatchEvent(new Event('toggle'));
   }
 
   const reopened = openPopup();

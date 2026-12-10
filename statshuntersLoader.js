@@ -131,10 +131,7 @@ browser.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-const overlay = document.createElement('script');
-overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
-overlay.onload = async () => {
-  overlay.remove();
+async function initializeOverlay() {
   const [settings, {sharedMapMode}] = await Promise.all([
     browser.storage.sync.get(null),
     browser.runtime.sendMessage({type: 'sharedProfilesReady'}).then(() => browser.storage.local.get('sharedMapMode')),
@@ -149,5 +146,23 @@ overlay.onload = async () => {
   if (configured === false && profileCount === 0) {
     alert('Open the SH Together extension and enter a StatsHunters API code to show your tiles.');
   }
-};
-(document.head || document.documentElement).appendChild(overlay);
+}
+
+if (browser.runtime.getManifest().manifest_version === 3) {
+  // The page and isolated scripts can start in either order.
+  const receive = event => {
+    if (event.source !== window || event.data?.from !== 'statshunters' || event.data.type !== 'overlayReady') return;
+    window.removeEventListener('message', receive);
+    initializeOverlay();
+  };
+  window.addEventListener('message', receive);
+  sendData('overlayReadyRequest', null);
+} else {
+  const overlay = document.createElement('script');
+  overlay.src = browser.runtime.getURL('statshuntersRouteOverlay.js');
+  overlay.onload = () => {
+    overlay.remove();
+    return initializeOverlay();
+  };
+  (document.head || document.documentElement).appendChild(overlay);
+}

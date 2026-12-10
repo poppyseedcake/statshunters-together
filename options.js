@@ -265,13 +265,7 @@ var init = function () {
   });
 
   var reloadCacheButton = document.getElementById('reload-cache');
-  reloadCacheButton.addEventListener('click', function () {
-    chrome.tabs.query({}, function (tabs) {
-      tabs.forEach(function (tab) {
-        chrome.tabs.sendMessage(tab.id, { key: 'refresh', value: 'cache' });
-      });
-    });
-  });
+  reloadCacheButton.addEventListener('click', () => refreshPlannerTabs('cache'));
 
   addClickHandler('api');
   addClickHandler('display');
@@ -329,15 +323,13 @@ var save = function () {
   return browser.storage.sync.set(data);
 }
 
+async function refreshPlannerTabs(value) {
+  const tabs = await browser.tabs.query({});
+  await Promise.allSettled(tabs.map(tab => browser.tabs.sendMessage(tab.id, {key: 'refresh', value})));
+}
+
 var addClickHandlerResetColor = function () {
-  var button = document.getElementById('refresh-color');
-  button.addEventListener('click', function () {
-    chrome.tabs.query({}, function (tabs) {
-      tabs.forEach(tab => {
-        chrome.tabs.sendMessage(tab.id, { key: 'refresh', value: 'colors' });
-      })
-    });
-  })
+  document.getElementById('refresh-color').addEventListener('click', () => refreshPlannerTabs('colors'));
 }
 
 var addClickHandlerResizer = function () {

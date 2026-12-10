@@ -426,5 +426,8 @@ for (const id of ['about-section', 'friends-section', 'route-summary']) {
   const key = `popup-open-${id}`;
   const open = localStorage.getItem(key);
   if (open !== null) section.open = open === 'true';
-  section.addEventListener('toggle', () => localStorage.setItem(key, String(section.open)));
+  const remember = state => localStorage.setItem(key, String(state));
+  // The native toggle event can still be queued when the popup closes.
+  section.querySelector('summary').addEventListener('click', () => remember(!section.open));
+  section.addEventListener('toggle', () => remember(section.open));
 }

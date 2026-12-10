@@ -2,7 +2,7 @@
 
 ![SH Together logo](assets/sh-together-logo.png)
 
-SH Together is an independent Firefox extension based on StatsHunters. It uses
+SH Together is an independent browser extension based on StatsHunters. It uses
 the StatsHunters 3.4.5 tile overlay and its full list of supported
 route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
 Mapy.com, and GPX Studio.
@@ -56,6 +56,25 @@ For regression tests, linting, and packaging, run:
 node --test
 npx --yes web-ext lint
 npx --yes web-ext build --overwrite-dest
+```
+
+## Chrome
+
+Build the Manifest V3 version for Chrome 148 or later:
+
+```sh
+node scripts/build-chrome.cjs
+```
+
+In `chrome://extensions`, enable **Developer mode**, select **Load unpacked**,
+and choose `web-ext-artifacts/chrome-unpacked`. Reload any open planner tabs.
+Chrome stores its own API code and profiles, so set them up again after
+switching from Firefox.
+
+To package the Chrome build as a ZIP for the Chrome Web Store:
+
+```sh
+npx --yes web-ext build --source-dir web-ext-artifacts/chrome-unpacked --filename "sh_together-{version}-chrome.zip" --overwrite-dest
 ```
 
 ## Upstream source
