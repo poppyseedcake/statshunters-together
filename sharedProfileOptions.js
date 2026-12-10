@@ -420,3 +420,11 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.ownAccount && currentView.enabled) loadOwnStats();
 });
 runSharedAction('status');
+
+for (const id of ['friends-section', 'route-summary']) {
+  const section = document.getElementById(id);
+  const key = `popup-open-${id}`;
+  const open = localStorage.getItem(key);
+  if (open !== null) section.open = open === 'true';
+  section.addEventListener('toggle', () => localStorage.setItem(key, String(section.open)));
+}

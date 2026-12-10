@@ -175,6 +175,39 @@ test('Strava route events supply the popup and route removal clears the result',
   assert.equal(legacy.env.summarizeRoute()?.total, 2);
 });
 
+test('popup remembers each collapsible section across reopenings', () => {
+  const saved = new Map();
+  const localStorage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  };
+  function openPopup() {
+    const elements = new Map();
+    const getElementById = id => {
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), {open: true, querySelectorAll: () => []}));
+      return elements.get(id);
+    };
+    context('sharedProfileOptions.js', {
+      document: {getElementById}, localStorage,
+      browser: {storage: storage(), runtime: {sendMessage: () => new Promise(() => {})}},
+    });
+    return ['friends-section', 'route-summary'].map(getElementById);
+  }
+  const [friends, summary] = openPopup();
+  assert.equal(friends.open, true);
+  assert.equal(summary.open, true);
+  friends.open = false;
+  friends.dispatchEvent(new Event('toggle'));
+  summary.open = false;
+  summary.dispatchEvent(new Event('toggle'));
+
+  const reopened = openPopup();
+  assert.deepEqual(reopened.map(section => section.open), [false, false]);
+  reopened[0].open = true;
+  reopened[0].dispatchEvent(new Event('toggle'));
+  assert.deepEqual(openPopup().map(section => section.open), [true, false]);
+});
+
 test('popup can use global visibility without a personal account', () => {
   const elements = new Map();
   const element = id => {
