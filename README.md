@@ -15,6 +15,12 @@ color, visibility checkbox, tile count, and last successful import time.
 Use the color swatch next to a profile to change its map color.
 Hover over a friend's row or focus its checkbox to show the **Refresh** and
 **Remove** icons. Hover over the name to see it in full.
+
+SH Together checks for stale friend tiles at browser startup and every 15
+minutes while the browser is running. It refreshes profiles whose last
+successful import is at least 12 hours old. If a refresh fails, the extension
+keeps the previous tiles and tries again at the next check.
+
 The extension stores names and share codes locally. The planner gets the
 enabled layers with their colors and coordinates.
 
