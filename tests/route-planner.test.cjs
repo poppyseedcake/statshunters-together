@@ -62,20 +62,55 @@ function background(store, produce) {
   return {send: (message, sender = popup) => handle(message, sender), calls};
 }
 
-function loader(store, sendMessage = async ({type}) => type === 'ownAccountReady' ? {configured: true, revision: 'original'} : null) {
+function sharedProfileBackground(store, respond) {
+  const listeners = {};
+  const event = name => ({addListener: listener => {listeners[name] = listener;}});
+  const calls = [];
+  let alarm;
+  const env = context('sharedProfile.js', {
+    browser: {
+      storage: store,
+      alarms: {
+        get: async () => alarm,
+        create: async (name, options) => {alarm = {name, ...options};},
+        onAlarm: event('alarm'),
+      },
+      runtime: {onStartup: event('startup'), onInstalled: event('installed'), getPlatformInfo: async () => ({})},
+    },
+    fetch: url => {
+      const code = url.pathname.split('/')[2];
+      calls.push(code);
+      return respond(code);
+    },
+  });
+  return {
+    calls,
+    env,
+    getAlarm: () => alarm,
+    fireAlarm: (name = alarm.name) => listeners.alarm({name}),
+    start: () => listeners.startup(),
+  };
+}
+
+function loader(store, sendMessage = async ({type}) => type === 'ownAccountReady' ? {configured: true, revision: 'original'} : null, manifestVersion = 2) {
   const messages = [];
   const script = {remove() {}};
-  const windowListeners = {};
-  const window = {
-    addEventListener(type, fn) {windowListeners[type] = fn;},
+  const window = Object.assign(new EventTarget(), {
     postMessage: message => messages.push(copy(message)),
-  };
+  });
   context('statshuntersLoader.js', {
     window, alert() {},
     document: {createElement: () => script, head: {appendChild() {}}},
-    browser: {storage: store, runtime: {getURL: () => popup.url, sendMessage, onMessage: {addListener() {}}}},
+    browser: {storage: store, runtime: {
+      getURL: () => popup.url, getManifest: () => ({manifest_version: manifestVersion}), sendMessage,
+      onMessage: {addListener() {}},
+    }},
   });
-  return {messages, load: () => script.onload(), windowListeners, window};
+  return {
+    messages,
+    load: () => script.onload(),
+    receive: data => window.dispatchEvent(Object.assign(new Event('message'), {source: window, data})),
+  };
 }
 
 function overlay(type, map, globals = {}) {
@@ -92,6 +127,23 @@ function overlay(type, map, globals = {}) {
 
 const feature = (type, coordinates) => ({geometry: {type, coordinates}});
 const noop = () => {};
+
+test('Chrome waits for the main-world overlay and initializes it once', async () => {
+  const calls = [];
+  const tab = loader(storage(), async message => {
+    calls.push(message.type);
+    if (message.type === 'ownAccountReady') return {configured: true, revision: 'original'};
+  }, 3);
+  assert.deepEqual(tab.messages.map(({key}) => key), ['overlayReadyRequest']);
+  assert.deepEqual(calls, []);
+
+  const ready = {from: 'statshunters', type: 'overlayReady'};
+  tab.receive(ready);
+  tab.receive(ready);
+  await pause();
+  assert.deepEqual(calls, ['sharedProfilesReady', 'ownAccountReady']);
+  assert.equal(tab.messages.filter(({key}) => key === 'ownAccount').length, 1);
+});
 
 test('disabled friends are withheld on load, edits and toggle; enabling publishes selected friends', async () => {
   const profiles = [{id: 'selected', enabled: true, tiles: [[11, 12]], color: '#000000'}, {id: 'hidden', enabled: false, tiles: [[13, 14]]}];
@@ -110,6 +162,80 @@ test('disabled friends are withheld on load, edits and toggle; enabling publishe
   await pause();
   assert.deepEqual(deliveries().at(-1), []);
 });
+
+test('friend refresh checks the age of saved tiles and sends successful updates to an open map', async () => {
+  const now = Date.now();
+  const old = now - 12 * 60 * 60 * 1000;
+  const friend = (id, updatedAt, enabled = true) => ({
+    id, code: id, name: id, updatedAt, enabled, color: '#1558D6', tiles: [[1, 2]], maxSquare: 1,
+  });
+  const store = storage({sharedProfiles: [friend('fresh', now), friend('unavailable', old), friend('stale', old), friend('legacy', undefined, false)]});
+  const refreshedTiles = [[3, 4], [3, 5], [4, 4], [4, 5]];
+  const bg = sharedProfileBackground(store, async code => code === 'unavailable'
+    ? new Response(null, {status: 503})
+    : friendTilesResponse(refreshedTiles));
+  const tab = loader(store);
+  const deliveredProfiles = () => tab.messages.filter(({key}) => key === 'sharedProfiles').at(-1).value;
+  await tab.load();
+  assert.deepEqual(bg.getAlarm(), {name: 'refresh-shared-profiles', periodInMinutes: 15});
+  assert.deepEqual(deliveredProfiles().find(({id}) => id === 'stale').tiles, [[1, 2]]);
+  await bg.fireAlarm('unrelated-alarm');
+  assert.deepEqual(bg.calls, []);
+
+  await bg.start();
+  await pause();
+  assert.deepEqual(bg.calls, ['unavailable', 'stale', 'legacy']);
+  const {sharedProfiles: [fresh, unavailable, stale, legacy]} = await store.local.get('sharedProfiles');
+  assert.deepEqual(fresh, friend('fresh', now));
+  assert.deepEqual(unavailable, friend('unavailable', old));
+  assert.deepEqual(stale.tiles, refreshedTiles);
+  assert.equal(stale.maxSquare, 2);
+  assert.ok(stale.updatedAt >= now);
+  assert.deepEqual(legacy.tiles, refreshedTiles);
+  assert.equal(legacy.enabled, false);
+  assert.deepEqual(deliveredProfiles().map(({id, tiles}) => ({id, tiles})), [
+    {id: 'fresh', tiles: [[1, 2]]},
+    {id: 'unavailable', tiles: [[1, 2]]},
+    {id: 'stale', tiles: refreshedTiles},
+  ]);
+  await bg.fireAlarm();
+  assert.deepEqual(bg.calls, ['unavailable', 'stale', 'legacy', 'unavailable']);
+});
+
+test('friend refresh shares a manual import and preserves settings and removal during the download', async () => {
+  const store = storage({sharedProfiles: ['kept', 'removed'].map(id => ({
+    id, code: id, name: id, enabled: true, color: '#1558D6', tiles: [[1, 2]], updatedAt: 0,
+  }))});
+  const pending = new Map();
+  const bg = sharedProfileBackground(store, code => new Promise(resolve => pending.set(code, resolve)));
+  const update = (action, id, settings) => bg.env.updateSharedProfile(action, {id, ...settings});
+  await pause();
+  const automatic = bg.fireAlarm();
+  await pause();
+  assert.deepEqual(bg.calls, ['kept']);
+  const manual = update('refresh', 'kept');
+  await update('color', 'kept', {color: '#123456'});
+  await update('toggle', 'kept', {enabled: false});
+  pending.get('kept')(friendTilesResponse([[3, 4]]));
+  const {profiles} = await manual;
+  assert.equal(profiles[0].enabled, false);
+  assert.equal(profiles[0].color, '#123456');
+  await pause();
+  assert.deepEqual(bg.calls, ['kept', 'removed']);
+
+  await update('remove', 'removed');
+  pending.get('removed')(friendTilesResponse([[5, 6]]));
+  await automatic;
+  const {sharedProfiles: [kept, removed]} = await store.local.get('sharedProfiles');
+  assert.deepEqual(kept.tiles, [[3, 4]]);
+  assert.equal(kept.enabled, false);
+  assert.equal(kept.color, '#123456');
+  assert.equal(removed, undefined);
+});
+
+function friendTilesResponse(tiles) {
+  return Response.json({activities: [{tiles: tiles.map(([x, y]) => ({x, y}))}], meta: {limit: 50}});
+}
 
 test('Firefox no-op filter events accompanying opacity do not reload tiles', async () => {
   const store = storage();
@@ -173,6 +299,43 @@ test('Strava route events supply the popup and route removal clears the result',
     getSource: () => ({_data: {features: [feature('LineString', [[1, 1], [1.02, 1]])]}}),
   });
   assert.equal(legacy.env.summarizeRoute()?.total, 2);
+});
+
+test('popup remembers each collapsible section across reopenings', () => {
+  const saved = new Map();
+  const localStorage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  };
+  function openPopup() {
+    const elements = new Map();
+    const getElementById = id => {
+      if (!elements.has(id)) {
+        const summary = new EventTarget();
+        elements.set(id, Object.assign(new EventTarget(), {
+          open: true, querySelector: () => summary, querySelectorAll: () => [],
+        }));
+      }
+      return elements.get(id);
+    };
+    context('sharedProfileOptions.js', {
+      document: {getElementById}, localStorage,
+      browser: {storage: storage(), runtime: {sendMessage: () => new Promise(() => {})}},
+    });
+    return ['about-section', 'friends-section', 'route-summary'].map(getElementById);
+  }
+  const sections = openPopup();
+  assert.deepEqual(sections.map(section => section.open), [true, true, true]);
+  for (const section of sections) {
+    section.querySelector('summary').dispatchEvent(new Event('click'));
+    section.open = false;
+  }
+
+  const reopened = openPopup();
+  assert.deepEqual(reopened.map(section => section.open), [false, false, false]);
+  reopened[0].open = true;
+  reopened[0].dispatchEvent(new Event('toggle'));
+  assert.deepEqual(openPopup().map(section => section.open), [true, false, false]);
 });
 
 test('popup can use global visibility without a personal account', () => {

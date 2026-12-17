@@ -1,3 +1,8 @@
 module.exports = {
-  ignoreFiles: ['tests', 'tests/**', 'web-ext-config.cjs'],
+  ignoreFiles: [
+    'scripts', 'scripts/**',
+    'tests', 'tests/**',
+    'web-ext-artifacts', 'web-ext-artifacts/**',
+    'web-ext-config.cjs',
+  ],
 };

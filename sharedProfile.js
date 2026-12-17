@@ -1,5 +1,8 @@
 const shareOrigin = 'https://www.statshunters.com';
-let updatingSharedProfile = false;
+const sharedProfileRefreshAlarm = 'refresh-shared-profiles';
+const sharedProfileMaxAge = 12 * 60 * 60 * 1000;
+const sharedProfileRequests = new Map();
+let refreshingStaleProfiles = false;
 
 function parseShareCode(link) {
   try {
@@ -18,7 +21,13 @@ function parseShareCode(link) {
 async function fetchSharedTiles(code) {
   const tiles = new Map();
   const lastActivityIds = new Set();
+  let lastWorkerActivity = Date.now();
   for (let page = 1; page <= 1000; page++) {
+    // Keep an active paginated import alive in Chrome's background worker.
+    if (Date.now() - lastWorkerActivity >= 5_000) {
+      await browser.runtime.getPlatformInfo();
+      lastWorkerActivity = Date.now();
+    }
     const url = new URL(`/share/${code}/api/activities`, shareOrigin);
     url.searchParams.set('page', page);
     let body;
@@ -66,6 +75,20 @@ const profileColors = ['#1558D6', '#00835A', '#8A3EB4', '#B45D00', '#00798A', '#
 const mapModes = new Set(['individual', 'missing-all', 'missing-any', 'visited-all']);
 const defaultOwnColor = '#C94B0A';
 const sharedProfilesReady = migrateSharedProfiles();
+let sharedProfileWrites = sharedProfilesReady;
+
+browser.alarms.onAlarm.addListener(({name}) => {
+  if (name === sharedProfileRefreshAlarm) return refreshStaleSharedProfiles();
+});
+browser.runtime.onStartup.addListener(refreshStaleSharedProfiles);
+browser.runtime.onInstalled.addListener(refreshStaleSharedProfiles);
+ensureSharedProfileAlarm().catch(() => console.warn('Could not schedule friend tile refreshes.'));
+
+async function ensureSharedProfileAlarm() {
+  if (!await browser.alarms.get(sharedProfileRefreshAlarm)) {
+    await browser.alarms.create(sharedProfileRefreshAlarm, {periodInMinutes: 15});
+  }
+}
 
 async function migrateSharedProfiles() {
   const {sharedProfile, sharedProfiles} = await browser.storage.local.get(['sharedProfile', 'sharedProfiles']);
@@ -107,6 +130,91 @@ function sharedViewSettings({sharedViewEnabled, sharedOwnEnabled, sharedOwnColor
   return {enabled: sharedViewEnabled !== false, ownEnabled: sharedOwnEnabled !== false, ownColor: sharedOwnColor || defaultOwnColor};
 }
 
+async function getSharedProfiles() {
+  const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
+  return sharedProfiles;
+}
+
+function saveSharedProfiles(update) {
+  const write = sharedProfileWrites.then(async () => {
+    const profiles = await getSharedProfiles();
+    update(profiles);
+    await browser.storage.local.set({sharedProfiles: profiles});
+    return profiles;
+  });
+  sharedProfileWrites = write.catch(() => {});
+  return write;
+}
+
+function hasStaleTiles(profile) {
+  return !Number.isFinite(profile.updatedAt) || Date.now() - profile.updatedAt >= sharedProfileMaxAge;
+}
+
+async function refreshSharedProfile(id, staleOnly = false) {
+  const profiles = await getSharedProfiles();
+  const profile = profiles.find(profile => profile.id === id);
+  if (!profile) throw new Error('This profile is no longer saved.');
+  if (staleOnly && !hasStaleTiles(profile)) return profiles;
+
+  const inFlight = sharedProfileRequests.get(id);
+  if (inFlight) return inFlight;
+  const request = fetchSharedTiles(profile.code).then(tiles => {
+    const maxSquare = largestSharedSquare(tiles);
+    const updatedAt = Date.now();
+    return saveSharedProfiles(current => {
+      const saved = current.find(friend => friend.id === id);
+      if (!saved) throw new Error('This profile is no longer saved.');
+      Object.assign(saved, {tiles, maxSquare, updatedAt});
+    });
+  });
+  sharedProfileRequests.set(id, request);
+  try {
+    return await request;
+  } finally {
+    sharedProfileRequests.delete(id);
+  }
+}
+
+async function refreshStaleSharedProfiles() {
+  if (refreshingStaleProfiles) return;
+  refreshingStaleProfiles = true;
+  try {
+    await sharedProfilesReady;
+    for (const {id} of (await getSharedProfiles()).filter(hasStaleTiles)) {
+      try {
+        await refreshSharedProfile(id, true);
+      } catch {
+        // Keep the last successful import and retry on the next check.
+      }
+    }
+  } catch {
+    console.warn('Could not check the age of saved friend tiles.');
+  } finally {
+    refreshingStaleProfiles = false;
+  }
+}
+
+async function addSharedProfile(name, link) {
+  const code = parseShareCode(link);
+  const checkDuplicate = profiles => {
+    if (profiles.some(profile => profile.code === code)) throw new Error('This profile is already saved.');
+  };
+  checkDuplicate(await getSharedProfiles());
+  const tiles = await fetchSharedTiles(code);
+  const maxSquare = largestSharedSquare(tiles);
+  return saveSharedProfiles(profiles => {
+    checkDuplicate(profiles);
+    const usedColors = new Set(profiles.map(profile => profile.color));
+    const color = profileColors.find(candidate => !usedColors.has(candidate)) ?? profileColors[profiles.length % profileColors.length];
+    let number = profiles.length + 1;
+    while (profiles.some(profile => profile.name === `Friend ${number}`)) number++;
+    profiles.push({
+      id: crypto.randomUUID(), name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Friend ${number}`,
+      code, color, enabled: true, tiles, maxSquare, updatedAt: Date.now(),
+    });
+  });
+}
+
 async function updateSharedProfile(action, {id, name, link, enabled, color, mode} = {}) {
   await sharedProfilesReady;
   if (action === 'mode') {
@@ -129,45 +237,25 @@ async function updateSharedProfile(action, {id, name, link, enabled, color, mode
     return {...summarizeSharedProfiles(settings.sharedProfiles ?? [], settings.sharedMapMode), view: sharedViewSettings(settings)};
   }
   if (!['add', 'remove', 'refresh', 'toggle', 'color'].includes(action)) return {error: 'Unknown action.'};
-  if (updatingSharedProfile) return {error: 'An update is already running. Try again shortly.'};
 
-  updatingSharedProfile = true;
   try {
-    const {sharedProfiles = []} = await browser.storage.local.get('sharedProfiles');
-    const index = sharedProfiles.findIndex(profile => profile.id === id);
-    if (action === 'add') {
-      const code = parseShareCode(link);
-      if (sharedProfiles.some(profile => profile.code === code)) return {error: 'This profile is already saved.'};
-      const usedColors = new Set(sharedProfiles.map(profile => profile.color));
-      const color = profileColors.find(candidate => !usedColors.has(candidate)) ?? profileColors[sharedProfiles.length % profileColors.length];
-      let number = sharedProfiles.length + 1;
-      while (sharedProfiles.some(profile => profile.name === `Friend ${number}`)) number++;
-      const tiles = await fetchSharedTiles(code);
-      sharedProfiles.push({
-        id: crypto.randomUUID(), name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Friend ${number}`,
-        code, color, enabled: true, tiles, maxSquare: largestSharedSquare(tiles), updatedAt: Date.now(),
-      });
-    } else {
-      if (index < 0) return {error: 'This profile is no longer saved.'};
-      const profile = sharedProfiles[index];
+    if (action === 'add') return summarizeSharedProfiles(await addSharedProfile(name, link));
+    if (action === 'refresh') return summarizeSharedProfiles(await refreshSharedProfile(id));
+
+    const profiles = await saveSharedProfiles(current => {
+      const index = current.findIndex(profile => profile.id === id);
+      if (index < 0) throw new Error('This profile is no longer saved.');
       if (action === 'remove') {
-        sharedProfiles.splice(index, 1);
+        current.splice(index, 1);
       } else if (action === 'toggle') {
-        profile.enabled = enabled === true;
-      } else if (action === 'color') {
-        if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return {error: 'Select a valid color.'};
-        profile.color = color;
+        current[index].enabled = enabled === true;
       } else {
-        profile.tiles = await fetchSharedTiles(profile.code);
-        profile.maxSquare = largestSharedSquare(profile.tiles);
-        profile.updatedAt = Date.now();
+        if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Select a valid color.');
+        current[index].color = color;
       }
-    }
-    await browser.storage.local.set({sharedProfiles});
-    return summarizeSharedProfiles(sharedProfiles);
+    });
+    return summarizeSharedProfiles(profiles);
   } catch (error) {
     return {error: error.message};
-  } finally {
-    updatingSharedProfile = false;
   }
 }

@@ -4078,6 +4078,9 @@ window.addEventListener('message', function (ev) {
   }
 
   switch (ev.data.key) {
+    case 'overlayReadyRequest':
+      announceOverlayReady();
+      break;
     case 'sharedView':
       sharedViewEnabled = ev.data.value.enabled;
       sharedOwnEnabled = ev.data.value.ownEnabled !== false;
@@ -4390,4 +4393,8 @@ var retryLoading = function (wait = 100) {
   }
   timer = window.setTimeout(loading, wait)
 }
+function announceOverlayReady() {
+  window.postMessage({from: 'statshunters', type: 'overlayReady'}, '*');
+}
+announceOverlayReady();
 retryLoading();
