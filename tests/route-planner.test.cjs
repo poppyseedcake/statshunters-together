@@ -128,6 +128,73 @@ function overlay(type, map, globals = {}) {
 const feature = (type, coordinates) => ({geometry: {type, coordinates}});
 const noop = () => {};
 
+test('Tempelo waits for API v1 on planner pages and updates friend counts when the route changes', () => {
+  const {env, emit} = overlay('tempelo', null);
+  const {window} = env;
+  for (const host of ['tempelo.app', 'review.tempelo.app']) {
+    window.location = {host, pathname: '/pl/plan/new'};
+    assert.equal(env.getRouteType(), 'tempelo');
+    assert.equal(env.checkPage(), true);
+    window.location.pathname = '/en/route/forecast';
+    assert.equal(env.checkPage(), true);
+    window.location.pathname = '/en/plans';
+    assert.equal(env.checkPage(), false);
+  }
+  window.location.pathname = '/en/route/setup';
+  const scheduled = [];
+  window.setTimeout = callback => scheduled.push(callback);
+  env.loading();
+  assert.equal(scheduled.pop(), env.loading);
+
+  const map = {on: noop};
+  window.getMapInstance = () => map;
+  window.getCurrentRoute = () => [{lat: -0.003, lng: 0.003}, {lat: -0.003, lng: 0.09}];
+  window.tempeloApiVersion = 2;
+  env.loading();
+  assert.equal(scheduled.length, 0);
+  assert.equal(window.routeMap, null);
+
+  window.tempeloApiVersion = 1;
+  env.loading();
+  assert.equal(window.routeMap, map);
+  const layers = new Set();
+  env.L = {geoJSON: data => ({addTo() {layers.add(data); return data;}})};
+  map.removeLayer = layer => layers.delete(layer);
+  env.setSharedProfiles([{id: 'friend', tiles: [[8192, 8192]], color: '#1558D6'}]);
+  assert.equal(layers.size, 1);
+  assert.deepEqual(copy(env.summarizeRoute()), {total: 5, own: null, profiles: [{id: 'friend', count: 4}]});
+  scheduled.length = 0;
+  window.getCurrentRoute = () => [];
+  emit('tempelo-routechange');
+  assert.equal(scheduled.pop(), env.getNewTilesWait);
+  assert.equal(env.summarizeRoute(), null);
+  env.setSharedProfiles([]);
+  assert.equal(layers.size, 0);
+  window.getMapInstance = () => null;
+  emit('tempelo-routechange');
+  assert.equal(window.routeMap, null);
+  assert.equal(scheduled.pop(), env.loading);
+});
+
+test('Judise, ApplePicycle and Geovelo keep their original map, route and initialization hooks', () => {
+  for (const site of ['judise', 'applepicycle', 'geovelo']) {
+    const {env, emit} = overlay(site, null);
+    let calls = 0;
+    const map = {};
+    env.window[site + 'InitStatsHunters'] = () => calls++;
+    env.window[site + 'Map'] = () => map;
+    env.window[site + 'Route'] = () => [{lat: -0.003, lng: 0.003}];
+    env.getMapForType();
+    env.getMapForType();
+    assert.equal(calls, 1);
+    assert.equal(env.window.routeMap, map);
+    assert.deepEqual([...env.collectRouteTiles()], ['8192-8192']);
+    env.window[site + 'Map'] = () => null;
+    emit(site + '-routechange');
+    assert.equal(env.window.routeMap, null);
+  }
+});
+
 test('Chrome waits for the main-world overlay and initializes it once', async () => {
   const calls = [];
   const tab = loader(storage(), async message => {
