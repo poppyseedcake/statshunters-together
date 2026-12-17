@@ -73,7 +73,9 @@
         "https://www.applepicycle.com/*",
         "https://geovelo.app/*",
         "https://www.geovelo.app/*",
-        "https://dev.geovelo.app/*"
+        "https://dev.geovelo.app/*",
+        "https://tempelo.app/*",
+        "https://review.tempelo.app/*"
       ],
       "js": [
         "statshuntersLoader.js"

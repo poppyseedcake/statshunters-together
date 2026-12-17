@@ -3,9 +3,9 @@
 ![SH Together logo](assets/sh-together-logo.png)
 
 SH Together is an independent browser extension based on StatsHunters. It uses
-the StatsHunters 3.4.5 tile overlay and its full list of supported
+the StatsHunters 3.4.6 tile overlay and its full list of supported
 route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
-Mapy.com, and GPX Studio.
+Mapy.com, GPX Studio, and Tempelo.
 
 ## Add a friend's tiles
 
@@ -85,11 +85,11 @@ npx --yes web-ext build --source-dir web-ext-artifacts/chrome-unpacked --filenam
 
 ## Upstream source
 
-This project is based on StatsHunters 3.4.5 by Stan Ansems. The upstream code
+This project is based on StatsHunters 3.4.6 by Stan Ansems. The upstream code
 comes from the [Firefox Add-ons release](https://addons.mozilla.org/en-US/firefox/addon/statshunters/versions/)
 and is licensed under the [Mozilla Public License 2.0](LICENSE).
 
-The [source archive](https://addons.mozilla.org/firefox/downloads/file/5230176/statshunters-3.4.5.xpi)
-has SHA-256 `c0c2b0bbb50a48f9230805580ddd0c5146a1661db1f5ac36ad2bae047fb2b62e`.
+The [source archive](https://addons.mozilla.org/firefox/downloads/file/5403511/statshunters-3.4.6.xpi)
+has SHA-256 `f81df6fb083b0841ddb03ec59bc6214134d796bc873447b45ba8da891d59087b`.
 The import contains the original manifest, HTML, and JavaScript. The original
 branding assets and Mozilla package signature were excluded.

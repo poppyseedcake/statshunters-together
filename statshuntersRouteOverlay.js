@@ -250,7 +250,8 @@ var addRouteEventListeners = function () {
       break;
     case 'judise':
     case 'applepicycle':
-      // the route changes come in via the <prefix>-routechange window event, see getMapForHookSite
+    case 'tempelo':
+      // the route changes come in via the site's routechange window event, see getMapForHookSite
       window.routeMap.on('moveend', drawGrid);
       break;
     case 'mapaturystyczna':
@@ -409,6 +410,9 @@ var checkPage = function () {
     case 'geovelo':
       // /route/, /en/route/, /fr/route/computed-route/<id>/, ...
       return /^\/([a-z]{2}\/)?route(\/|$)/.test(window.location.pathname);
+    case 'tempelo':
+      // Ride Builder /<lang>/plan/new, /<lang>/plan/<id>; Ride Route /<lang>/route/setup, /<lang>/route/forecast
+      return /^\/[a-z]{2}\/(plan|route)(\/|$)/.test(window.location.pathname);
     case 'ridewithgps':
       return window.location.pathname.startsWith('/routes/new') ||
         window.location.pathname.match(/^\/routes\/[^\/]+\/edit/);
@@ -435,11 +439,10 @@ var checkForType = function () {
       return !window.trailmap || window.routeMap !== window.trailmap.getMap();
     case 'judise':
     case 'applepicycle':
-    case 'geovelo': {
+    case 'geovelo':
+    case 'tempelo':
       // the route editor (and its map) can be re-created by the site
-      const getMap = window[hookSites[window.routeType] + 'Map'];
-      return typeof getMap !== 'function' || window.routeMap !== getMap();
-    }
+      return window.routeMap !== getHookSiteMap(hookSites[window.routeType]);
   }
   return false;
 }
@@ -496,6 +499,8 @@ var getRouteType = function () {
     return 'applepicycle'
   } else if (window.location.host == "geovelo.app" || window.location.host == "www.geovelo.app" || window.location.host == "dev.geovelo.app") {
     return 'geovelo'
+  } else if (window.location.host == "tempelo.app" || window.location.host == "review.tempelo.app") {
+    return 'tempelo'
   } else {
     return 'strava';
   }
@@ -787,6 +792,7 @@ var getMapForType = function () {
     case 'judise':
     case 'applepicycle':
     case 'geovelo':
+    case 'tempelo':
       getMapForHookSite(hookSites[window.routeType]);
       break;
   }
@@ -1283,6 +1289,7 @@ var addLayerToMap = function (data, type) {
     case 'plotaroute':
     case 'judise':
     case 'applepicycle':
+    case 'tempelo':
       return addLayerToMapLeaflet(data, type)
     case 'ridewithgps':
       if (rideWithGpsIsGoogle) {
@@ -1574,6 +1581,7 @@ var removeLayerFromMap = function (type, removeSource = false) {
     case 'plotaroute':
     case 'judise':
     case 'applepicycle':
+    case 'tempelo':
       removeLayerFromLeaflet(type);
       break;
     case 'ridewithgps':
@@ -2233,6 +2241,7 @@ function collectRouteTiles() {
     case 'judise':
     case 'applepicycle':
     case 'geovelo':
+    case 'tempelo':
       tiles = getNewTilesHookSite(hookSites[window.routeType]);
       break;
     default: {
@@ -3496,13 +3505,14 @@ var getNewTilesTrailmap = function () {
 /**
 * Get new tiles for a hook site
 *
-* The site gives the active route via window.<prefix>Route() as an array of
+* The site gives the active route via its route function (see hookSites) as an array of
 * {lat, lng} objects (Leaflet LatLng objects work too). The data comes from the
 * page, so anything that isn't a finite coordinate pair is skipped.
 */
-var getNewTilesHookSite = function (prefix) {
+var getNewTilesHookSite = function (site) {
   let tiles = new Set();
-  const getRoute = window[prefix + 'Route'];
+  if (!hookSiteVersionOk(site)) return tiles;
+  const getRoute = window[site.route];
   if (typeof getRoute !== 'function') {
     return tiles;
   }
@@ -4211,38 +4221,69 @@ var rideWithGpsIsGoogle = false;
 var trailmapListenersAdded = false;
 /**
 * Sites that integrate with the extension themselves by exposing, on window:
-*   <prefix>Map()              the active map (once a route is open): L.Map, or a
-*                              MapLibre map for geovelo
-*   <prefix>Route()            the active route as [{lat, lng}, ...]
-*   <prefix>InitStatsHunters() called once by us; the site then fires
-*   '<prefix>-routechange'     on window whenever the map or route changes
-* Keyed by route type (getRouteType), value is the window prefix.
+*   map()    the active map (once a route is open): L.Map, or a MapLibre map for
+*            geovelo; null when there is none
+*   route()  the active route as [{lat, lng}, ...]
+*   init()   optional, called once by us; only after it the site fires
+*   event    on window whenever the map or route changes
+*   apiVersion optional {name, supported}: window[name] must equal supported,
+*            a higher version means a breaking change on the site's side
+* Keyed by route type (getRouteType). The sites we agreed the
+* <prefix>Map/<prefix>Route/<prefix>InitStatsHunters/<prefix>-routechange names
+* with are built by prefixHookSite.
 */
+var prefixHookSite = function (prefix) {
+  return {
+    map: prefix + 'Map',
+    route: prefix + 'Route',
+    init: prefix + 'InitStatsHunters',
+    event: prefix + '-routechange',
+  };
+}
 var hookSites = {
-  judise: 'judise',
-  applepicycle: 'applepicycle',
-  geovelo: 'geovelo', // MapLibre (drawn with the Mapbox functions) instead of Leaflet
+  judise: prefixHookSite('judise'),
+  applepicycle: prefixHookSite('applepicycle'),
+  geovelo: prefixHookSite('geovelo'), // MapLibre (drawn with the Mapbox functions) instead of Leaflet
+  // no init: the functions appear once the first map of a Ride Builder/Ride Route page
+  // is loaded, and an empty map fires no event, so we poll for the map (see getMapForHookSite)
+  tempelo: {
+    map: 'getMapInstance',
+    route: 'getCurrentRoute',
+    event: 'tempelo-routechange',
+    apiVersion: { name: 'tempeloApiVersion', supported: 1 },
+  },
 };
 var hookSiteListenersAdded = {};
+
+var hookSiteVersionOk = function (site) {
+  return !site.apiVersion || window[site.apiVersion.name] === site.apiVersion.supported;
+}
+
+var getHookSiteMap = function (site) {
+  if (!hookSiteVersionOk(site)) {
+    return null;
+  }
+  const getMap = window[site.map];
+  return typeof getMap === 'function' ? getMap() : null;
+}
 
 /**
 * Find the map of a hook site, see hookSites. Throws (like getMapForType)
 * while the map isn't there yet.
 */
-var getMapForHookSite = function (prefix) {
-  // <prefix>InitStatsHunters is available as soon as the page modules are loaded,
-  // <prefix>Map and <prefix>Route possibly only later, e.g. when the user opens the
-  // route editor. The site only fires <prefix>-routechange after init, so call it
-  // (once) even when the map is already there, e.g. after navigating to the route
-  // page within the site.
-  const init = window[prefix + 'InitStatsHunters'];
-  if (typeof init === 'function' && !hookSiteListenersAdded[prefix]) {
-    hookSiteListenersAdded[prefix] = true;
-    window.addEventListener(prefix + '-routechange', () => {
-      const getMap = window[prefix + 'Map'];
-      const map = typeof getMap === 'function' ? getMap() : null;
+var getMapForHookSite = function (site) {
+  // The init function is available as soon as the page modules are loaded, the
+  // map and route functions possibly only later, e.g. when the user opens the
+  // route editor. The site only fires its event after init, so call it (once)
+  // even when the map is already there, e.g. after navigating to the route page
+  // within the site.
+  const init = site.init ? window[site.init] : null;
+  if (!hookSiteListenersAdded[site.event] && (!site.init || typeof init === 'function')) {
+    hookSiteListenersAdded[site.event] = true;
+    window.addEventListener(site.event, () => {
+      const map = getHookSiteMap(site);
       if (window.routeMap !== map) {
-        shDebug((map ? 'New ' : 'No ') + prefix + ' map');
+        shDebug((map ? 'New ' : 'No ') + window.routeType + ' map');
         window.routeMap = null;
         // async: init() fires the first event synchronously, from within loading()
         retryLoading();
@@ -4252,20 +4293,26 @@ var getMapForHookSite = function (prefix) {
         getNewTiles();
       }
     });
-    init();
+    if (init) {
+      init();
+    }
   }
 
-  const getMap = window[prefix + 'Map'];
-  const map = typeof getMap === 'function' ? getMap() : null;
+  if (site.apiVersion && window[site.apiVersion.name] !== undefined && !hookSiteVersionOk(site)) {
+    // stop polling, an unknown version may have changed anything
+    throw { name: 'wait', message: window.routeType + ' API version ' + window[site.apiVersion.name] + ' is not supported' };
+  }
+
+  const map = getHookSiteMap(site);
   if (map) {
     window.routeMap = map;
     return;
   }
 
-  if (typeof init !== 'function') {
-    throw prefix + ' not ready yet';
+  if (!site.init || typeof init !== 'function') {
+    throw window.routeType + ' not ready yet';
   }
-  throw { name: 'wait', message: 'wait for ' + prefix + '-routechange' };
+  throw { name: 'wait', message: 'wait for ' + site.event };
 }
 var origFireDOMEvent = false;
 var callbacks = [];
