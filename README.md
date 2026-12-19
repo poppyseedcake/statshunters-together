@@ -7,6 +7,9 @@ the StatsHunters 3.4.6 tile overlay and its full list of supported
 route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
 Mapy.com, GPX Studio, and Tempelo.
 
+Read the [privacy policy](PRIVACY.md) for details on local storage, background
+refreshes, and the data available to route planner pages.
+
 ## Add a friend's tiles
 
 In **Friends’ tiles**, paste a StatsHunters Share Link with the heatmap enabled.
