@@ -1,95 +1,81 @@
 # SH Together
 
-![SH Together logo](assets/sh-together-logo.png)
+<img src="assets/sh-together-logo.png" alt="SH Together" width="160" align="right">
 
-SH Together is an independent browser extension based on StatsHunters. It uses
-the StatsHunters 3.4.6 tile overlay and its full list of supported
-route planners, including BikeRouter, Strava, Komoot, Ride with GPS, Garmin,
-Mapy.com, GPX Studio, and Tempelo.
+Plan a ride that takes everyone somewhere new. SH Together shows your [StatsHunters](https://www.statshunters.com/) explorer tiles alongside your friends’ tiles. Draw a route and open **New tiles on route** to see how many new squares each rider would collect.
 
-## Add a friend's tiles
+**Riding solo?** Turn off **Friends’ tiles → Show friends’ tiles** to restore the classic StatsHunters map and colors. Your friends stay saved for the next group ride.
 
-In **Friends’ tiles**, paste a StatsHunters Share Link with the heatmap enabled.
-Enter a name if you like, then select **Add friend**. Each profile has its own
-color, visibility checkbox, tile count, and last successful import time.
-Use the color swatch next to a profile to change its map color.
-Hover over a friend's row or focus its checkbox to show the **Refresh** and
-**Remove** icons. Hover over the name to see it in full.
+SH Together is a free, independent fork of StatsHunters for Chrome and Firefox.
 
-SH Together checks for stale friend tiles at browser startup and every 15
-minutes while the browser is running. It refreshes profiles whose last
-successful import is at least 12 hours old. If a refresh fails, the extension
-keeps the previous tiles and tries again at the next check.
+## Compare tiles on the map
 
-The extension stores names and share codes locally. The planner gets the
-enabled layers with their colors and coordinates.
+Choose a color for each rider and select who’s joining the ride. In **Individual colors**, stripes show where several riders have visited the same square. In this example, the route crosses 11 tiles. Six are new for you and eight each for Alex and Sam.
 
-**Show friends’ tiles** switches between the original StatsHunters colors
-and the shared view. In the shared view, **You** is the first profile and its
-color applies to all of your visited tiles in individual mode.
+![Individual colors with a planned route and new tile counts for three riders](docs/screenshots/individual.png)
 
-**Map mode** offers individual colors, tiles missing for everyone, tiles
-missing for at least one person, and tiles visited by everyone. In individual
-mode, each tile uses the colors of the selected profiles that visited it.
-**Missing for at least one person** uses the colors of the selected profiles
-that are missing each tile. When several profiles match a tile, it is split
-into equal colored bands. Comparison modes use the enabled friends
-and your personal tiles when **You** and **Show tiles** are enabled. Zoom in
-to highlight missing tiles in the visible area.
+Switch to **Missing for everyone** to find squares that would be new for the whole group. On the same route below, the brown squares are the ones nobody has visited.
 
-Open the popup while planning a route to see **New tiles on route**. A tile
-counts as new for a person when that person's saved data does not contain it.
-Each tile is counted once per route. Your count uses the current personal
-activity filters. Friends’ counts use the data from their latest share import.
+![The same route with tiles missing for everyone highlighted in brown](docs/screenshots/missing-all.png)
+
+- **Missing for at least one person** shows the colors of riders who still need each tile.
+- **Visited by everyone** highlights the squares the whole group has explored.
+
+## Get started
+
+1. Disable the official StatsHunters extension to avoid duplicate overlays.
+2. Copy your API code from [StatsHunters settings](https://www.statshunters.com/settings). In SH Together, open **API Settings**, paste the code and select **Save code**. Skip this step if you only want to see friends’ tiles.
+3. Ask each friend to [create a share link](#create-a-statshunters-share-link) from their own account. In SH Together, open **Friends’ tiles → Add friend**, paste the link into **StatsHunters share link** and select **Add**.
+4. Open or reload a planner such as [BikeRouter](https://bikerouter.de/) or [GPX Studio](https://gpx.studio/). Draw a route and open SH Together to compare counts.
+
+You can also plan on Strava, Komoot, Ride with GPS, Garmin Connect, Mapy.com, Tempelo and other sites listed under **About**.
+
+Your counts use your activity and date filters. Friends’ counts use their latest imports. At browser startup and every 15 minutes, SH Together refreshes any profile whose last import is at least 12 hours old, including hidden profiles. Hover over a friend or focus their checkbox to **Refresh** or **Remove** them.
+
+### Create a StatsHunters share link
+
+Follow these steps to let a friend see your tiles in SH Together.
+
+1. Sign in to StatsHunters, open the [Share page](https://www.statshunters.com/share) and select **Create share link**.
+2. Under **Items to share**, check only **Heatmap**. Turn off **Activities** under Heatmap and leave **Tiles** on, as shown below.
+3. Set an expiration date if you want to limit access. You can leave **Extra options** unchecked.
+4. Select **CREATE**, copy the generated link and send it privately to your friend. Keep your API code to yourself.
+
+<img src="docs/screenshots/create-share-link.png" alt="StatsHunters share settings with Heatmap checked, Activities off and Tiles on" width="462">
+
+[Privacy policy](PRIVACY.md) · [Report an issue](https://github.com/poppyseedcake/statshunters-together/issues)
 
 ## Local development
 
-In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary
-Add-on**, and select `manifest.json`. Open a supported planner such as
-[BikeRouter](https://bikerouter.de/) or [GPX Studio](https://gpx.studio/) in that
-Firefox profile. Keep the official extension disabled in the test profile so
-that only one overlay runs on the page.
+Run commands from the repository root with Node.js and npm installed. Reload planner tabs after loading the extension.
 
-Enter your own StatsHunters API code under **API Settings** to show your tiles.
-The extension keeps the code in local storage and sends it only to StatsHunters
-from its background script. If you upgrade from an earlier version, the
-extension moves the saved code out of Firefox Sync and clears the old caches.
-Use **Remove code** to disconnect your own account on this device.
+**Firefox** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`.
 
-For regression tests, linting, and packaging, run:
+**Chrome 148+** — Run `node scripts/build-chrome.cjs`. In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select `web-ext-artifacts/chrome-unpacked`. Rebuild after source changes.
+
+### Test and package
 
 ```sh
 node --test
 npx --yes web-ext lint
+
+# Firefox ZIP
 npx --yes web-ext build --overwrite-dest
-```
 
-## Chrome
-
-Build the Manifest V3 version for Chrome 148 or later:
-
-```sh
+# Chrome ZIP
 node scripts/build-chrome.cjs
-```
-
-In `chrome://extensions`, enable **Developer mode**, select **Load unpacked**,
-and choose `web-ext-artifacts/chrome-unpacked`. Reload any open planner tabs.
-Chrome stores its own API code and profiles, so set them up again after
-switching from Firefox.
-
-To package the Chrome build as a ZIP for the Chrome Web Store:
-
-```sh
 npx --yes web-ext build --source-dir web-ext-artifacts/chrome-unpacked --filename "sh_together-{version}-chrome.zip" --overwrite-dest
 ```
 
-## Upstream source
+## Upstream and license
 
-This project is based on StatsHunters 3.4.6 by Stan Ansems. The upstream code
-comes from the [Firefox Add-ons release](https://addons.mozilla.org/en-US/firefox/addon/statshunters/versions/)
-and is licensed under the [Mozilla Public License 2.0](LICENSE).
+Based on [StatsHunters 3.4.6 by Stan Ansems](https://addons.mozilla.org/en-US/firefox/addon/statshunters/versions/), licensed under the [Mozilla Public License 2.0](LICENSE).
 
-The [source archive](https://addons.mozilla.org/firefox/downloads/file/5403511/statshunters-3.4.6.xpi)
-has SHA-256 `f81df6fb083b0841ddb03ec59bc6214134d796bc873447b45ba8da891d59087b`.
-The import contains the original manifest, HTML, and JavaScript. The original
-branding assets and Mozilla package signature were excluded.
+<details>
+<summary>Source archive and checksum</summary>
+
+The [Firefox archive](https://addons.mozilla.org/firefox/downloads/file/5403511/statshunters-3.4.6.xpi) provided the original manifest, HTML and JavaScript. The import excluded branding assets and the Mozilla package signature.
+
+SHA-256 `f81df6fb083b0841ddb03ec59bc6214134d796bc873447b45ba8da891d59087b`
+
+</details>
