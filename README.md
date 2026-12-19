@@ -21,8 +21,6 @@ Switch to **Missing for everyone** to find squares that would be new for the who
 - **Missing for at least one person** shows the colors of riders who still need each tile.
 - **Visited by everyone** highlights the squares the whole group has explored.
 
-Both examples use demo data with **Display Settings → Show grid** enabled.
-
 ## Get started
 
 1. Disable the official StatsHunters extension to avoid duplicate overlays.
