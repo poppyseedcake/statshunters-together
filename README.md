@@ -25,12 +25,23 @@ Switch to **Missing for everyone** to find squares that would be new for the who
 
 1. Disable the official StatsHunters extension to avoid duplicate overlays.
 2. Copy your API code from [StatsHunters settings](https://www.statshunters.com/settings). In SH Together, open **API Settings**, paste the code and select **Save code**. Skip this step if you only want to see friends’ tiles.
-3. Open **Friends’ tiles → Add friend**, paste a StatsHunters share link with heatmap sharing enabled and select **Add**.
+3. Ask each friend to [create a share link](#create-a-statshunters-share-link) from their own account. In SH Together, open **Friends’ tiles → Add friend**, paste the link into **StatsHunters share link** and select **Add**.
 4. Open or reload a planner such as [BikeRouter](https://bikerouter.de/) or [GPX Studio](https://gpx.studio/). Draw a route and open SH Together to compare counts.
 
 You can also plan on Strava, Komoot, Ride with GPS, Garmin Connect, Mapy.com, Tempelo and other sites listed under **About**.
 
 Your counts use your activity and date filters. Friends’ counts use their latest imports. At browser startup and every 15 minutes, SH Together refreshes any profile whose last import is at least 12 hours old, including hidden profiles. Hover over a friend or focus their checkbox to **Refresh** or **Remove** them.
+
+### Create a StatsHunters share link
+
+Follow these steps to let a friend see your tiles in SH Together.
+
+1. Sign in to StatsHunters, open the [Share page](https://www.statshunters.com/share) and select **Create share link**.
+2. Under **Items to share**, check only **Heatmap**. Turn off **Activities** under Heatmap and leave **Tiles** on, as shown below.
+3. Set an expiration date if you want to limit access. You can leave **Extra options** unchecked.
+4. Select **CREATE**, copy the generated link and send it privately to your friend. Keep your API code to yourself.
+
+<img src="docs/screenshots/create-share-link.png" alt="StatsHunters share settings with Heatmap checked, Activities off and Tiles on" width="462">
 
 [Privacy policy](PRIVACY.md) · [Report an issue](https://github.com/poppyseedcake/statshunters-together/issues)
 
