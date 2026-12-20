@@ -70,6 +70,7 @@ npx --yes web-ext build --source-dir web-ext-artifacts/chrome-unpacked --filenam
 ## Upstream and license
 
 Based on [StatsHunters 3.4.6 by Stan Ansems](https://addons.mozilla.org/en-US/firefox/addon/statshunters/versions/), licensed under the [Mozilla Public License 2.0](LICENSE).
+Includes the TrailMap loading fix from [StatsHunters 3.4.7](https://addons.mozilla.org/firefox/downloads/file/5436854/statshunters-3.4.7.xpi).
 
 <details>
 <summary>Source archive and checksum</summary>

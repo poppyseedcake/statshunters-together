@@ -775,3 +775,37 @@ test('both Strava adapters count the five tiles crossed by a sparse segment', ()
   emit('strava:route:change', {detail: {features}});
   assert.equal(env.summarizeRoute()?.total, 5);
 });
+
+test('TrailMap waits without polling and detects the first map and later replacements', () => {
+  let mutate;
+  const {env, emit} = overlay('trailmap', null, {
+    MutationObserver: class {
+      constructor(callback) { mutate = callback; }
+      observe() {}
+    },
+  });
+  const {window} = env;
+  window.location = {host: 'trailmap.fi', pathname: '/'};
+  const scheduled = [];
+  window.setTimeout = callback => scheduled.push(callback);
+  env.initAfterMapLoad = noop;
+  env.loading();
+  assert.equal(scheduled.length, 0);
+
+  emit('trailmap:map:ready');
+  scheduled.pop()();
+  assert.equal(scheduled.length, 0);
+
+  let map = {};
+  window.trailmap = {getMap: () => map};
+  mutate();
+  scheduled.pop()();
+  assert.equal(window.routeMap, map);
+  mutate();
+  assert.equal(scheduled.length, 0);
+
+  map = {};
+  emit('trailmap:map:ready');
+  scheduled.pop()();
+  assert.equal(window.routeMap, map);
+});
