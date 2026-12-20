@@ -308,10 +308,6 @@ var addRouteEventListeners = function () {
           drawBadges();
           getSquarePlanner();
         });
-        window.addEventListener('trailmap:map:ready', () => {
-          shDebug('New map');
-          retryLoading();
-        });
       }
       break;
     case 'mapy':
@@ -788,7 +784,8 @@ var getMapForType = function () {
         break;
       }
 
-      throw 'trailmap map not ready yet';
+      // not every Trailmap page has a map: wait for trailmap:map:ready, don't poll
+      throw { name: 'wait', message: 'wait for trailmap:map:ready' };
     case 'judise':
     case 'applepicycle':
     case 'geovelo':
@@ -4430,7 +4427,18 @@ new MutationObserver(() => {
     shDebug('observer reload');
     retryLoading(1000);
   }
+  // Trailmap adds window.trailmap with its first map
+  if (!trailmapFound && window.trailmap) {
+    trailmapFound = true;
+    retryLoading();
+  }
 }).observe(document, { subtree: true, childList: true });
+
+var trailmapFound = false;
+window.addEventListener('trailmap:map:ready', () => {
+  shDebug('New map');
+  retryLoading();
+});
 
 // Wait for the map to be loaded
 var timer = false;
