@@ -8,6 +8,12 @@ Plan a ride that takes everyone somewhere new. SH Together shows your [StatsHunt
 
 SH Together is a free, independent fork of StatsHunters for Chrome and Firefox.
 
+[![SH Together demo showing three riders, four map modes, route planning and the return to solo mode](docs/sh-together-preview.gif)](docs/sh-together-v5.mp4)
+
+[Download the 30-second demo in full resolution (MP4, 5.7 MB)](https://raw.githubusercontent.com/poppyseedcake/statshunters-together/main/docs/sh-together-v5.mp4)
+
+The animated counters illustrate how each rider gains new tiles. Open **New tiles on route** after planning to see the totals in the extension.
+
 ## Compare tiles on the map
 
 Choose a color for each rider and select who’s joining the ride. In **Individual colors**, stripes show where several riders have visited the same square. In this example, the route crosses 11 tiles. Six are new for you and eight each for Alex and Sam.
