@@ -1,5 +1,8 @@
 # SH Together
 
+[![Get SH Together on the Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-1967D2?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/sh-together/lmiklaceeglmhopfpidleifilokkbbjk)
+[![Get SH Together on Firefox Add-ons](https://img.shields.io/badge/Firefox_Add--ons-572AC8?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/firefox/addon/sh-together/)
+
 <img src="assets/sh-together-logo.png" alt="SH Together" width="160" align="right">
 
 Plan a ride that takes everyone somewhere new. SH Together shows your [StatsHunters](https://www.statshunters.com/) explorer tiles alongside your friends’ tiles. Draw a route and open **New tiles on route** to see how many new squares each rider would collect.
