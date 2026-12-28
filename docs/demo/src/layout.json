@@ -1,0 +1,57 @@
+{
+  "states": [
+    {
+      "height": 568,
+      "target": null
+    },
+    {
+      "height": 568,
+      "target": [
+        26.5,
+        317.875
+      ]
+    },
+    {
+      "height": 568,
+      "target": [
+        26.5,
+        358.875
+      ]
+    },
+    {
+      "height": 568,
+      "target": [
+        27.5,
+        471.375
+      ]
+    },
+    {
+      "height": 568,
+      "target": [
+        27.5,
+        521.375
+      ]
+    },
+    {
+      "height": 568,
+      "target": [
+        27.5,
+        496.375
+      ]
+    }
+  ],
+  "resultHeight": 706,
+  "highlights": [
+    9,
+    17,
+    28,
+    29,
+    30,
+    31
+  ],
+  "soloHeight": 392,
+  "toggleTarget": [
+    26.5,
+    247.375
+  ]
+}

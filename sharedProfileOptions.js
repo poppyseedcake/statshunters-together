@@ -29,7 +29,10 @@ function profileLabel(id, name, enabled, change, updatedAt) {
   checkbox.checked = enabled;
   checkbox.addEventListener('change', () => change(checkbox.checked));
   if (Number.isFinite(updatedAt)) {
-    const updated = new Date(updatedAt).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'});
+    const updated = new Date(updatedAt).toLocaleString('pl-PL', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
     label.dataset.refreshed = `Last refreshed: ${updated}`;
     checkbox.setAttribute('aria-description', label.dataset.refreshed);
   }

@@ -1,7 +1,7 @@
 {
-  "name": "SH Together",
-  "version": "1.0.1",
-  "description": "Show StatsHunters explorer tiles on supported route planners. Independent fork.",
+  "name": "SH Together – Group Tiles for StatsHunters",
+  "version": "1.0.3",
+  "description": "Compare StatsHunters explorer tiles with friends, plan group rides and discover new tiles for every rider.",
   "manifest_version": 2,
   "permissions": [
     "alarms",
@@ -100,7 +100,10 @@
     "gecko": {
       "id": "sh-together@poppyseedcake.github.io",
       "data_collection_permissions": {
-        "required": ["authenticationInfo", "locationInfo"]
+        "required": [
+          "authenticationInfo",
+          "locationInfo"
+        ]
       }
     }
   },

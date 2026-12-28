@@ -1,0 +1,69 @@
+Plan your next ride together and discover new tiles with friends!
+
+SH Together is an independent extension for StatsHunters users who want to explore new tiles together. Compare your explorer tiles with friends on one map and find routes that benefit everyone in your group.
+
+Prefer the original StatsHunters experience?
+
+Simply turn off “Show friends’ tiles” to restore the classic StatsHunters map view, with its original colors and personal tile layers. Switch between solo and group planning anytime with a single click, without losing your saved friends.
+
+Whether you're planning a group ride, exploring new areas or trying to increase your Max Square, SH Together helps you find routes that benefit everyone.
+
+KEY FEATURES
+
+👥 Friends’ tiles
+• See multiple riders’ StatsHunters tiles on one map.
+• Assign individual colors to each rider.
+• Discover overlapping and unexplored tiles.
+• Count new tiles for every rider along a planned route.
+• Switch between solo and group exploration.
+• Automatically refresh friends’ tiles every 12 hours.
+
+🗺️ Four map modes
+• Individual colors – see who has visited each tile.
+• Missing for everyone – find tiles nobody in your group has visited.
+• Missing for at least one person – discover tiles that someone in your group still needs.
+• Visited by everyone – see which tiles you have all explored.
+
+🚴 New tiles on route
+• See how many tiles your planned route crosses.
+• Check how many new tiles each person would collect.
+• Adjust your route to maximize new tiles for the entire group.
+
+🎯 StatsHunters features
+• Explorer tiles, Max Square and Max Cluster.
+• Square Planner.
+• Activity type and date filters.
+• Customizable map appearance.
+• Activity tracks and badges.
+
+SUPPORTED ROUTE PLANNERS
+
+SH Together integrates directly with popular route planners such as Strava, Komoot and Ride with GPS, allowing you to explore new tiles without leaving your favorite planning tool.
+
+The full list of supported platforms is available in the About section of the extension.
+
+GETTING STARTED
+
+1. Install SH Together.
+2. Disable the original StatsHunters extension.
+3. Copy your personal API code from the StatsHunters settings page.
+4. Open the extension and save your code under API Settings.
+5. Add friends using their StatsHunters share links with heatmap sharing enabled.
+6. Open your favorite supported route planner and start exploring together!
+
+PRIVACY
+
+Your API code, friends’ share codes and imported tiles are stored locally in your browser. The extension communicates directly with StatsHunters to retrieve data. Map data is shared with supported route planner pages to display overlays.
+
+No advertising, analytics or developer-operated tracking servers.
+
+ABOUT
+
+SH Together is a free, open-source, independent fork of the original StatsHunters browser extension by Stan Ansems.
+
+It is designed for explorers who enjoy planning routes and collecting tiles together.
+
+Please disable the original StatsHunters extension when using SH Together to avoid conflicting map overlays.
+
+Source code and support:
+https://github.com/poppyseedcake/statshunters-together
